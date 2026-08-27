@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cstdint>
+
+namespace ProjectConfig
+{
+constexpr const char* kDeviceName = "GreatScan 3.5 V2";
+
+constexpr int kCan1RxPin = 6;
+constexpr int kCan1TxPin = 7;
+
+constexpr int kCan2CsPin = 10;
+constexpr int kCan2SckPin = 12;
+constexpr int kCan2MisoPin = 13;
+constexpr int kCan2MosiPin = 11;
+constexpr int kCan2IrqPin = 3;
+constexpr uint32_t kCan2SpiClockHz = 8000000;
+
+constexpr uint32_t kCanBitrate = 500000;
+constexpr uint32_t kRequestTimeoutMs = 400;
+constexpr uint32_t kResponsePendingTimeoutMs = 5000;
+constexpr uint32_t kResponsePendingMaxMs = 10000;
+constexpr uint32_t kIsoTpTimeoutMs = 350;
+constexpr uint32_t kMinimumTxGapMs = 20;
+constexpr uint32_t kSessionRetryMs = 2000;
+constexpr uint32_t kTesterPresentMs = 1500;
+constexpr uint32_t kCan2DiscoveryRetryMs = 5000;
+constexpr uint32_t kCan2DiscoverySilenceMs = 7000;
+constexpr uint32_t kCan2C104ReplyWindowMs = 400;
+constexpr uint32_t kCan2C104FourthReplyWindowMs = 600;
+constexpr uint32_t kCan2C104FirstDelayMs = 1450;
+constexpr uint32_t kCan2C104SecondDelayMs = 2160;
+constexpr uint32_t kCan2DiscoveryReplyWindowMs = 1800;
+constexpr uint32_t kLiveMetricStaleMs = 2500;
+constexpr uint32_t kSlowMetricStaleMs = 7000;
+
+constexpr const char* kApSsid = "GreatScan-3.5-V2";
+constexpr const char* kApPassword = "GreatScan35";
+constexpr uint8_t kApIpA = 192;
+constexpr uint8_t kApIpB = 168;
+constexpr uint8_t kApIpC = 8;
+constexpr uint8_t kApIpD = 1;
+}

@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+set -eu
+
+c++ -std=c++17 -Wall -Wextra -Werror \
+  -Isrc/core \
+  tests/native_smoke.cpp \
+  src/core/isotp.cpp \
+  src/core/decoders.cpp \
+  -o /tmp/greatscan35_v2_native_tests
+
+/tmp/greatscan35_v2_native_tests
+
