@@ -36,22 +36,6 @@ constexpr ModuleRoute Trm{CanBus::Can2, 0x791, 0x799, "TRM"};
 constexpr ModuleRoute Fcim{CanBus::Can2, 0x7A7, 0x7AF, "FCIM"};
 }
 
-namespace FordTestDids
-{
-constexpr uint16_t PcmSupplyVoltage = 0xF442;
-constexpr uint16_t PcmRaw[] = {
-    0xF433,
-    0xF43C,
-    0x033C,
-    0x035A,
-    0x03BA,
-    0x0914,
-    0x0915,
-    0x9800,
-};
-constexpr size_t PcmRawCount = sizeof(PcmRaw) / sizeof(PcmRaw[0]);
-}
-
 struct Metric
 {
     float value = 0.0f;
@@ -86,9 +70,12 @@ struct LiveData
     Metric moduleVoltageV;
     Metric fuelRateLph;
     Metric fuelRailPressureMpa;
-    Metric oilTempC;
     Metric throttlePct;
-    Metric atfRaw;
+    Metric engineRunTimeS;
+    Metric distanceMilOnKm;
+    Metric commandedEgrPct;
+    Metric egrErrorPct;
+    Metric distanceSinceCodesClearedKm;
     Metric airChargeTempC;
     Metric desiredFuelPressureMpa;
     Metric egt12C;
@@ -96,8 +83,24 @@ struct LiveData
     Metric fuelTempC;
     Metric dpfPct;
     Metric ambientC;
-    Metric pcmSupplyVoltageV;
-    Metric pcmTestRaw[FordTestDids::PcmRawCount];
+    Metric outsideAirC;
+    Metric pcmHighResolutionSpeedKph;
+    Metric pcmEngagedGear;
+    Metric pcmCoolantC;
+    Metric pcmRpm;
+    Metric pcmSpeedKph;
+    Metric pcmIntakeAirC;
+    Metric pcmAmbientC;
+    Metric pcmFuelRateLph;
+    Metric tcmHighResolutionSpeedKph;
+    Metric tcmCommandedGear;
+    Metric tcmShiftInputRaw;
+    Metric tcmOutputShaftRpm;
+    Metric tcmTemperatureSensorVoltageV;
+    Metric tcmRangeSelectorRaw;
+    Metric tcmRpm;
+    Metric tcmSpeedKph;
+    Metric tcmSupplyVoltageV;
     Metric odometerKm;
     Metric batterySocPct;
     Metric batteryTempC;

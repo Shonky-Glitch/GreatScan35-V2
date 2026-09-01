@@ -6,6 +6,21 @@ uint16_t be16(const uint8_t* value)
 {
     return static_cast<uint16_t>((static_cast<uint16_t>(value[0]) << 8) | value[1]);
 }
+
+uint32_t be24(const uint8_t* value)
+{
+    return (static_cast<uint32_t>(value[0]) << 16) |
+           (static_cast<uint32_t>(value[1]) << 8) |
+           value[2];
+}
+
+uint32_t be32(const uint8_t* value)
+{
+    return (static_cast<uint32_t>(value[0]) << 24) |
+           (static_cast<uint32_t>(value[1]) << 16) |
+           (static_cast<uint32_t>(value[2]) << 8) |
+           value[3];
+}
 }
 
 bool decodeMode01(
@@ -62,16 +77,36 @@ bool decodeMode01(
         if (valueLength >= 2) updateMetric(output.moduleVoltageV, be16(value) / 1000.0f, nowMs);
         else return false;
         break;
-    case 0x49:
+    case 0x11:
         if (valueLength >= 1) updateMetric(output.throttlePct, value[0] * 100.0f / 255.0f, nowMs);
+        else return false;
+        break;
+    case 0x1F:
+        if (valueLength >= 2) updateMetric(output.engineRunTimeS, be16(value), nowMs);
+        else return false;
+        break;
+    case 0x21:
+        if (valueLength >= 2) updateMetric(output.distanceMilOnKm, be16(value), nowMs);
+        else return false;
+        break;
+    case 0x2C:
+        if (valueLength >= 1) updateMetric(output.commandedEgrPct, value[0] * 100.0f / 255.0f, nowMs);
+        else return false;
+        break;
+    case 0x2D:
+        if (valueLength >= 1) updateMetric(output.egrErrorPct, (static_cast<int>(value[0]) - 128) * 100.0f / 128.0f, nowMs);
         else return false;
         break;
     case 0x59:
         if (valueLength >= 2) updateMetric(output.fuelRailPressureMpa, be16(value) / 100.0f, nowMs);
         else return false;
         break;
-    case 0x5C:
-        if (valueLength >= 1) updateMetric(output.oilTempC, static_cast<int>(value[0]) - 40.0f, nowMs);
+    case 0x31:
+        if (valueLength >= 2) updateMetric(output.distanceSinceCodesClearedKm, be16(value), nowMs);
+        else return false;
+        break;
+    case 0x46:
+        if (valueLength >= 1) updateMetric(output.ambientC, static_cast<int>(value[0]) - 40.0f, nowMs);
         else return false;
         break;
     case 0x5E:
@@ -103,57 +138,66 @@ bool decodeFordDid(
         return false;
     }
 
-    if (responseId == 0x7E9 && did == 0x1E1C && valueLength >= 2)
-        updateMetric(output.atfRaw, be16(value), nowMs);
-    else if (responseId == 0x7E8 && did == 0x051C && valueLength >= 1)
-        updateMetric(output.airChargeTempC, static_cast<int>(value[0]) - 40.0f, nowMs);
-    else if (responseId == 0x7E8 && did == 0x03DC && valueLength >= 2)
+    if (responseId == FordRoutes::Pcm.responseId && did == 0x03DC && valueLength >= 2)
         updateMetric(output.desiredFuelPressureMpa, be16(value) / 100.0f, nowMs);
-    else if (responseId == 0x7E8 && did == 0x03F6 && valueLength >= 1)
-        updateMetric(output.egt12C, value[0] * 5.0f, nowMs);
-    else if (responseId == 0x7E8 && did == 0x03F5 && valueLength >= 1)
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0x03F5 && valueLength >= 1)
         updateMetric(output.egt13C, value[0] * 5.0f, nowMs);
-    else if (responseId == 0x7E8 && did == 0x0522 && valueLength >= 1)
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0x03F6 && valueLength >= 1)
+        updateMetric(output.egt12C, value[0] * 5.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0x051C && valueLength >= 1)
+        updateMetric(output.airChargeTempC, static_cast<int>(value[0]) - 40.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0x0522 && valueLength >= 1)
         updateMetric(output.fuelTempC, static_cast<int>(value[0]) - 40.0f, nowMs);
-    else if (responseId == 0x7E8 && did == 0x0579 && valueLength >= 2)
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0x0579 && valueLength >= 2)
         updateMetric(output.dpfPct, value[1], nowMs);
-    else if (responseId == 0x7E8 && did == 0xDD05 && valueLength >= 1)
-        updateMetric(output.ambientC, static_cast<int>(value[0]) - 40.0f, nowMs);
-    else if (responseId == 0x7E8 && did == FordTestDids::PcmSupplyVoltage && valueLength >= 2)
-        updateMetric(output.pcmSupplyVoltageV, be16(value) / 1000.0f, nowMs);
-    else if (responseId == 0x728 && did == 0x404C && valueLength >= 3)
-    {
-        const uint32_t raw = (static_cast<uint32_t>(value[0]) << 16) |
-                             (static_cast<uint32_t>(value[1]) << 8) |
-                             value[2];
-        updateMetric(output.odometerKm, raw / 10.0f, nowMs);
-    }
-    else if (responseId == 0x72E && did == 0x4028 && valueLength >= 1)
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0x1505 && valueLength >= 2)
+        updateMetric(output.pcmHighResolutionSpeedKph, be16(value) / 128.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0x1E1F && valueLength >= 1)
+        updateMetric(output.pcmEngagedGear, value[0], nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0xDD05 && valueLength >= 1)
+        updateMetric(output.outsideAirC, static_cast<int>(value[0]) - 40.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0xF405 && valueLength >= 1)
+        updateMetric(output.pcmCoolantC, static_cast<int>(value[0]) - 40.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0xF40C && valueLength >= 2)
+        updateMetric(output.pcmRpm, be16(value) / 4.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0xF40D && valueLength >= 1)
+        updateMetric(output.pcmSpeedKph, value[0], nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0xF40F && valueLength >= 1)
+        updateMetric(output.pcmIntakeAirC, static_cast<int>(value[0]) - 40.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0xF446 && valueLength >= 1)
+        updateMetric(output.pcmAmbientC, static_cast<int>(value[0]) - 40.0f, nowMs);
+    else if (responseId == FordRoutes::Pcm.responseId && did == 0xF45E && valueLength >= 2)
+        updateMetric(output.pcmFuelRateLph, be16(value) / 20.0f, nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0x1505 && valueLength >= 2)
+        updateMetric(output.tcmHighResolutionSpeedKph, be16(value) / 128.0f, nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E12 && valueLength >= 1)
+        updateMetric(output.tcmCommandedGear, value[0], nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E18 && valueLength >= 4)
+        updateMetric(output.tcmShiftInputRaw, static_cast<float>(be32(value)), nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E1B && valueLength >= 2)
+        updateMetric(output.tcmOutputShaftRpm, be16(value) / 4.0f, nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E1D && valueLength >= 2)
+        updateMetric(output.tcmTemperatureSensorVoltageV, be16(value) / 1000.0f, nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E23 && valueLength >= 1)
+        updateMetric(output.tcmRangeSelectorRaw, value[0], nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0xF40C && valueLength >= 2)
+        updateMetric(output.tcmRpm, be16(value) / 4.0f, nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0xF40D && valueLength >= 1)
+        updateMetric(output.tcmSpeedKph, value[0], nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0xF442 && valueLength >= 2)
+        updateMetric(output.tcmSupplyVoltageV, be16(value) / 1000.0f, nowMs);
+    else if (responseId == FordRoutes::Ipc.responseId && did == 0x404C && valueLength >= 3)
+        updateMetric(output.odometerKm, be24(value) / 10.0f, nowMs);
+    else if (responseId == FordRoutes::Bdycm.responseId && did == 0x4028 && valueLength >= 1)
         updateMetric(output.batterySocPct, value[0], nowMs);
-    else if (responseId == 0x72E && did == 0x4029 && valueLength >= 1)
+    else if (responseId == FordRoutes::Bdycm.responseId && did == 0x4029 && valueLength >= 1)
         updateMetric(output.batteryTempC, static_cast<int>(value[0]) - 40.0f, nowMs);
-    else if (responseId == 0x72E && did == 0x402A && valueLength >= 1)
+    else if (responseId == FordRoutes::Bdycm.responseId && did == 0x402A && valueLength >= 1)
         updateMetric(output.batteryVoltageV, value[0] / 20.0f + 6.0f, nowMs);
-    else if (responseId == 0x72E && did == 0x402B && valueLength >= 1)
+    else if (responseId == FordRoutes::Bdycm.responseId && did == 0x402B && valueLength >= 1)
         updateMetric(output.batteryCurrentA, static_cast<int>(value[0]) - 127.0f, nowMs);
     else
-    {
-        if (responseId != 0x7E8 || valueLength < 1)
-        {
-            return false;
-        }
-        for (size_t index = 0; index < FordTestDids::PcmRawCount; ++index)
-        {
-            if (did != FordTestDids::PcmRaw[index])
-            {
-                continue;
-            }
-            const uint16_t raw = valueLength >= 2 ? be16(value) : value[0];
-            updateMetric(output.pcmTestRaw[index], raw, nowMs);
-            return true;
-        }
         return false;
-    }
 
     return true;
 }

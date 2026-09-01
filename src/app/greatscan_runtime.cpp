@@ -1,6 +1,7 @@
 #include "greatscan_runtime.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <SPI.h>
 #include <driver/twai.h>
 #include <mcp2515.h>
@@ -11,6 +12,7 @@
 #include "../core/functional_discovery.h"
 #include "../core/isotp.h"
 #include "../core/protocol_types.h"
+#include "../core/trip_computer.h"
 #include "../network/web_dashboard.h"
 
 namespace
@@ -101,37 +103,50 @@ SessionState sessions[] = {
 
 PollItem pollItems[] = {
     {RequestKind::Mode01, FordRoutes::Pcm, 0x0C, 250, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x0D, 250, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x0D, 1000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x0B, 300, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x05, 1500, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x04, 1200, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x0F, 2000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x0F, 2500, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x10, 1500, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x2F, 3000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x11, 1200, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x1F, 5000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x21, 10000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x2C, 2000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x2D, 2500, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x2F, 5000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x31, 10000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x33, 5000, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x42, 1200, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x49, 1200, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x42, 3000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x46, 5000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x59, 1200, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x5C, 2500, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x5E, 1200, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x5E, 1000, -1},
 
-    {RequestKind::ReadDid, FordRoutes::Pcm, 0x051C, 1500, -1},
     {RequestKind::ReadDid, FordRoutes::Pcm, 0x03DC, 1200, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, 0x03F6, 1200, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, 0x03F5, 1200, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, 0x0522, 2500, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, 0x0579, 2000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, 0xDD05, 3000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmSupplyVoltage, 3000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[0], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[1], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[2], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[3], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[4], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[5], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[6], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Pcm, FordTestDids::PcmRaw[7], 5000, -1},
-    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E1C, 800, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0x03F5, 1000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0x03F6, 1000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0x051C, 2000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0x0522, 3000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0x0579, 2500, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0x1505, 250, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0x1E1F, 400, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0xDD05, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0xF405, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0xF40C, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0xF40D, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0xF40F, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0xF446, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Pcm, 0xF45E, 3000, -1},
+
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1505, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E12, 500, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E18, 250, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E1B, 500, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E1D, 2500, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E23, 500, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0xF40C, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0xF40D, 5000, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0xF442, 5000, -1},
 
     {RequestKind::ReadDid, FordRoutes::Gwm, 0x0202, 5000, static_cast<int8_t>(kGwmSessionIndex)},
     {RequestKind::ReadDid, FordRoutes::Ipc, 0x0202, 5000, static_cast<int8_t>(kIpcSessionIndex)},
@@ -148,8 +163,22 @@ PendingRequest pending[2];
 IsoTpReassembler isoTp[2];
 LiveData liveData;
 WebDashboard dashboard;
+TripComputer tripComputer;
+Preferences tripPreferences;
 uint32_t can2ReceivedFrameCount = 0;
 uint32_t lastCan2CountLogMs = 0;
+uint32_t lastTripSaveMs = 0;
+size_t nextPollCursor[2] = {};
+bool tripPreferencesReady = false;
+bool lastTripEngineRunning = false;
+
+constexpr uint32_t kStoredTripMagic = 0x47535441U;
+
+struct StoredTripA
+{
+    uint32_t magic = kStoredTripMagic;
+    TripAccumulator trip{};
+};
 
 enum class Can2DiscoveryPhase : uint8_t
 {
@@ -719,11 +748,6 @@ void handleCompletedPayload(const CanBus bus, const uint8_t* payload, const size
                     }
                 }
             }
-            if (request.route.responseId == 0x7E9 && did == 0x1E1C && length >= 5)
-            {
-                const uint16_t raw = static_cast<uint16_t>((static_cast<uint16_t>(payload[3]) << 8) | payload[4]);
-                Serial.printf("[TCM] DID 1E1C raw %u\n", raw);
-            }
             decodeFordDid(request.route.responseId, did, &payload[3], length - 3, nowMs, liveData);
         }
     }
@@ -964,10 +988,11 @@ void scheduleBus(const CanBus bus, const uint32_t nowMs)
         return;
     }
 
-    PollItem* best = nullptr;
-    uint32_t bestScore = 0;
-    for (PollItem& item : pollItems)
+    constexpr size_t pollItemCount = sizeof(pollItems) / sizeof(pollItems[0]);
+    for (size_t offset = 0; offset < pollItemCount; ++offset)
     {
+        const size_t itemIndex = (nextPollCursor[index] + offset) % pollItemCount;
+        PollItem& item = pollItems[itemIndex];
         if (item.route.bus != bus)
         {
             continue;
@@ -986,17 +1011,11 @@ void scheduleBus(const CanBus bus, const uint32_t nowMs)
         {
             continue;
         }
-        const uint32_t score = (elapsed / item.periodMs) * 1000U + (elapsed % item.periodMs) * 1000U / item.periodMs;
-        if (!best || score > bestScore)
+        if (sendPollItem(item, nowMs))
         {
-            best = &item;
-            bestScore = score;
+            nextPollCursor[index] = (itemIndex + 1U) % pollItemCount;
         }
-    }
-
-    if (best)
-    {
-        sendPollItem(*best, nowMs);
+        return;
     }
 }
 
@@ -1057,6 +1076,181 @@ void appendMetricJson(String& json, const char* key, const Metric& metric, const
         json += "null";
 }
 
+void appendNumberJson(
+    String& json,
+    const char* key,
+    const double value,
+    const bool valid,
+    const uint8_t decimals)
+{
+    json += '"';
+    json += key;
+    json += "\":";
+    if (valid)
+        json += String(value, static_cast<unsigned int>(decimals));
+    else
+        json += "null";
+}
+
+const Metric* preferredFreshMetric(
+    const Metric& preferred,
+    const uint32_t preferredStaleMs,
+    const Metric& fallback,
+    const uint32_t fallbackStaleMs,
+    const uint32_t nowMs)
+{
+    if (metricFresh(preferred, nowMs, preferredStaleMs))
+    {
+        return &preferred;
+    }
+    return metricFresh(fallback, nowMs, fallbackStaleMs) ? &fallback : nullptr;
+}
+
+TripSample currentTripSample(const uint32_t nowMs)
+{
+    TripSample sample;
+    const Metric* rpm = preferredFreshMetric(
+        liveData.rpm,
+        ProjectConfig::kEngineRunningStaleMs,
+        liveData.pcmRpm,
+        ProjectConfig::kSlowMetricStaleMs,
+        nowMs);
+    const Metric* speed = preferredFreshMetric(
+        liveData.pcmHighResolutionSpeedKph,
+        ProjectConfig::kLiveMetricStaleMs,
+        liveData.speedKph,
+        ProjectConfig::kLiveMetricStaleMs,
+        nowMs);
+    const Metric* fuelRate = preferredFreshMetric(
+        liveData.fuelRateLph,
+        ProjectConfig::kSlowMetricStaleMs,
+        liveData.pcmFuelRateLph,
+        ProjectConfig::kSlowMetricStaleMs,
+        nowMs);
+
+    sample.engineRunning = rpm && rpm->value >= 300.0f;
+    sample.speedValid = speed != nullptr;
+    sample.speedKph = speed ? speed->value : 0.0f;
+    sample.fuelRateValid = fuelRate != nullptr;
+    sample.fuelRateLph = fuelRate ? fuelRate->value : 0.0f;
+    sample.boostValid = metricFresh(liveData.boostKpa, nowMs, ProjectConfig::kLiveMetricStaleMs);
+    sample.boostKpa = liveData.boostKpa.value;
+    sample.egt12Valid = metricFresh(liveData.egt12C, nowMs, ProjectConfig::kSlowMetricStaleMs);
+    sample.egt12C = liveData.egt12C.value;
+    sample.egt13Valid = metricFresh(liveData.egt13C, nowMs, ProjectConfig::kSlowMetricStaleMs);
+    sample.egt13C = liveData.egt13C.value;
+    sample.coolantValid = metricFresh(liveData.coolantC, nowMs, ProjectConfig::kSlowMetricStaleMs);
+    sample.coolantC = liveData.coolantC.value;
+    sample.railPressureValid = metricFresh(liveData.fuelRailPressureMpa, nowMs, ProjectConfig::kSlowMetricStaleMs);
+    sample.railPressureMpa = liveData.fuelRailPressureMpa.value;
+    return sample;
+}
+
+void saveTripA()
+{
+    if (!tripPreferencesReady)
+    {
+        return;
+    }
+    StoredTripA stored;
+    stored.magic = kStoredTripMagic;
+    stored.trip = tripComputer.tripA();
+    tripPreferences.putBytes("tripA", &stored, sizeof(stored));
+    lastTripSaveMs = millis();
+}
+
+void beginTripComputer(const uint32_t nowMs)
+{
+    tripComputer.begin(nowMs);
+    tripPreferencesReady = tripPreferences.begin("greatscan-trip", false);
+    if (!tripPreferencesReady || tripPreferences.getBytesLength("tripA") != sizeof(StoredTripA))
+    {
+        return;
+    }
+
+    StoredTripA stored;
+    if (tripPreferences.getBytes("tripA", &stored, sizeof(stored)) == sizeof(stored) &&
+        stored.magic == kStoredTripMagic)
+    {
+        tripComputer.restoreTripA(stored.trip);
+        Serial.printf("[TRIP] restored Trip A %.1f km, %.2f L\n",
+                      stored.trip.distanceKm,
+                      stored.trip.fuelUsedL);
+    }
+}
+
+void tickTripComputer(const uint32_t nowMs)
+{
+    const TripSample sample = currentTripSample(nowMs);
+    tripComputer.tick(nowMs, sample);
+    const bool driveJustEnded = lastTripEngineRunning && !sample.engineRunning;
+    const bool saveIntervalElapsed = sample.engineRunning &&
+                                     static_cast<uint32_t>(nowMs - lastTripSaveMs) >= ProjectConfig::kTripSaveIntervalMs;
+    if (driveJustEnded || saveIntervalElapsed)
+    {
+        saveTripA();
+    }
+    lastTripEngineRunning = sample.engineRunning;
+}
+
+bool resetTripAFromDashboard()
+{
+    tripComputer.resetTripA();
+    saveTripA();
+    Serial.println("[TRIP] Trip A reset from dashboard");
+    return true;
+}
+
+void appendTripJson(String& json, const char* prefix, const TripAccumulator& trip)
+{
+    const double averageEconomy = TripComputer::averageEconomyLPer100Km(trip);
+    const double averageSpeed = TripComputer::averageSpeedKph(trip);
+    const bool rangeReady = trip.distanceKm >= ProjectConfig::kRangeMinimumTripDistanceKm && averageEconomy > 0.0;
+    const bool fuelLevelFresh = metricFresh(liveData.fuelLevelPct, millis(), ProjectConfig::kSlowMetricStaleMs);
+    const double fuelRemainingL = fuelLevelFresh
+                                      ? ProjectConfig::kTankCapacityL * liveData.fuelLevelPct.value / 100.0
+                                      : 0.0;
+    const double rangeKm = rangeReady && fuelLevelFresh ? fuelRemainingL * 100.0 / averageEconomy : 0.0;
+
+    String key(prefix);
+    key += "Distance";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.distanceKm, true, 1);
+    key = prefix; key += "ElapsedS";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.elapsedMs / 1000.0, true, 0);
+    key = prefix; key += "MovingS";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.movingMs / 1000.0, true, 0);
+    key = prefix; key += "FuelUsed";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.fuelUsedL, true, 2);
+    key = prefix; key += "AverageEconomy";
+    json += ',';
+    appendNumberJson(json, key.c_str(), averageEconomy, averageEconomy > 0.0, 1);
+    key = prefix; key += "AverageSpeed";
+    json += ',';
+    appendNumberJson(json, key.c_str(), averageSpeed, averageSpeed >= 0.0, 1);
+    key = prefix; key += "Range";
+    json += ',';
+    appendNumberJson(json, key.c_str(), rangeKm, rangeReady && fuelLevelFresh, 0);
+    key = prefix; key += "MaxBoost";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.maxBoostKpa, trip.hasBoost, 1);
+    key = prefix; key += "MaxEgt12";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.maxEgt12C, trip.hasEgt12, 0);
+    key = prefix; key += "MaxEgt13";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.maxEgt13C, trip.hasEgt13, 0);
+    key = prefix; key += "MaxCoolant";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.maxCoolantC, trip.hasCoolant, 1);
+    key = prefix; key += "MaxRail";
+    json += ',';
+    appendNumberJson(json, key.c_str(), trip.maxRailPressureMpa, trip.hasRailPressure, 1);
+}
+
 String statusJson()
 {
     const uint32_t nowMs = millis();
@@ -1071,8 +1265,18 @@ String statusJson()
     const bool can2DiagnosticLive = can2GwmDiagnosticLive || can2IpcDiagnosticLive;
     const uint8_t can2ResponderCount = static_cast<uint8_t>((can2GwmPresent ? 1U : 0U) + (can2IpcPresent ? 1U : 0U));
 
+    const TripSample tripSample = currentTripSample(nowMs);
+    const double instantEconomy = tripSample.speedValid && tripSample.fuelRateValid &&
+                                          tripSample.speedKph >= ProjectConfig::kInstantEconomyMinimumSpeedKph
+                                      ? tripSample.fuelRateLph * 100.0 / tripSample.speedKph
+                                      : 0.0;
+    const bool fuelRemainingValid = metricFresh(liveData.fuelLevelPct, nowMs, ProjectConfig::kSlowMetricStaleMs);
+    const double fuelRemainingL = fuelRemainingValid
+                                      ? ProjectConfig::kTankCapacityL * liveData.fuelLevelPct.value / 100.0
+                                      : 0.0;
+
     String json;
-    json.reserve(1400);
+    json.reserve(5000);
     json = "{";
     json += "\"can1Started\":" + String(buses[0].started ? "true" : "false");
     json += ",\"can2Started\":" + String(buses[1].started ? "true" : "false");
@@ -1085,15 +1289,21 @@ String statusJson()
     json += ",\"can2IpcPresent\":" + String(can2IpcPresent ? "true" : "false");
     json += ",\"can2DiagnosticLive\":" + String(can2DiagnosticLive ? "true" : "false");
     json += ",\"can2ResponderCount\":" + String(static_cast<unsigned int>(can2ResponderCount));
+    json += ",\"engineRunning\":" + String(tripSample.engineRunning ? "true" : "false");
+    json += ",\"tripDriveActive\":" + String(tripComputer.currentDriveActive() ? "true" : "false");
+    json += ",\"tankCapacity\":" + String(ProjectConfig::kTankCapacityL, 0);
+    json += ","; appendNumberJson(json, "instantEconomy", instantEconomy, instantEconomy > 0.0, 1);
+    json += ","; appendNumberJson(json, "fuelRemaining", fuelRemainingL, fuelRemainingValid, 1);
     json += ","; appendMetricJson(json, "rpm", liveData.rpm, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "speed", liveData.speedKph, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "speedHigh", liveData.pcmHighResolutionSpeedKph, nowMs, ProjectConfig::kLiveMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "boost", liveData.boostKpa, nowMs, ProjectConfig::kLiveMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "map", liveData.mapKpa, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "baro", liveData.baroKpa, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "coolant", liveData.coolantC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "load", liveData.engineLoadPct, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "maf", liveData.mafGps, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
     json += ","; appendMetricJson(json, "act", liveData.airChargeTempC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
-    json += ","; appendMetricJson(json, "atfRaw", liveData.atfRaw, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "fuelRate", liveData.fuelRateLph, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
     json += ","; appendMetricJson(json, "rail", liveData.fuelRailPressureMpa, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
     json += ","; appendMetricJson(json, "desiredRail", liveData.desiredFuelPressureMpa, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
@@ -1104,23 +1314,37 @@ String statusJson()
     json += ","; appendMetricJson(json, "intakeAir", liveData.intakeAirC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "fuelLevel", liveData.fuelLevelPct, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "throttle", liveData.throttlePct, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
-    json += ","; appendMetricJson(json, "oilTemp", liveData.oilTempC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "engineRuntime", liveData.engineRunTimeS, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "distanceMilOn", liveData.distanceMilOnKm, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "commandedEgr", liveData.commandedEgrPct, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "egrError", liveData.egrErrorPct, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "distanceSinceClear", liveData.distanceSinceCodesClearedKm, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "fuelTemp", liveData.fuelTempC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "ambient", liveData.ambientC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
-    json += ","; appendMetricJson(json, "pcmSupplyVoltage", liveData.pcmSupplyVoltageV, nowMs, ProjectConfig::kSlowMetricStaleMs, 3);
-    json += ","; appendMetricJson(json, "pcmF433", liveData.pcmTestRaw[0], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
-    json += ","; appendMetricJson(json, "pcmF43C", liveData.pcmTestRaw[1], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
-    json += ","; appendMetricJson(json, "pcm033C", liveData.pcmTestRaw[2], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
-    json += ","; appendMetricJson(json, "pcm035A", liveData.pcmTestRaw[3], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
-    json += ","; appendMetricJson(json, "pcm03BA", liveData.pcmTestRaw[4], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
-    json += ","; appendMetricJson(json, "pcm0914", liveData.pcmTestRaw[5], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
-    json += ","; appendMetricJson(json, "pcm0915", liveData.pcmTestRaw[6], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
-    json += ","; appendMetricJson(json, "pcm9800", liveData.pcmTestRaw[7], nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "outsideAir", liveData.outsideAirC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "engagedGear", liveData.pcmEngagedGear, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "pcmCoolant", liveData.pcmCoolantC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "pcmRpm", liveData.pcmRpm, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "pcmSpeed", liveData.pcmSpeedKph, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "pcmIntake", liveData.pcmIntakeAirC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "pcmAmbient", liveData.pcmAmbientC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "pcmFuelRate", liveData.pcmFuelRateLph, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
+    json += ","; appendMetricJson(json, "tcmSpeedHigh", liveData.tcmHighResolutionSpeedKph, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "commandedGear", liveData.tcmCommandedGear, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "shiftInput", liveData.tcmShiftInputRaw, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "outputShaft", liveData.tcmOutputShaftRpm, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "tcmTempSensorVoltage", liveData.tcmTemperatureSensorVoltageV, nowMs, ProjectConfig::kSlowMetricStaleMs, 3);
+    json += ","; appendMetricJson(json, "rangeSelector", liveData.tcmRangeSelectorRaw, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "tcmRpm", liveData.tcmRpm, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "tcmSpeed", liveData.tcmSpeedKph, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "tcmVoltage", liveData.tcmSupplyVoltageV, nowMs, ProjectConfig::kSlowMetricStaleMs, 3);
     json += ","; appendMetricJson(json, "batterySoc", liveData.batterySocPct, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "batteryVoltage", liveData.batteryVoltageV, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
     json += ","; appendMetricJson(json, "batteryCurrent", liveData.batteryCurrentA, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "batteryTemp", liveData.batteryTempC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "odometer", liveData.odometerKm, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    appendTripJson(json, "drive", tripComputer.currentDrive());
+    appendTripJson(json, "tripA", tripComputer.tripA());
     json += "}";
     return json;
 }
@@ -1136,13 +1360,17 @@ void setupGreatScan()
     Serial.println("[BOOT] CAN2 discovery: proven functional 7DF C104 -> 0202 gateway handshake");
     Serial.println("[BOOT] Physical GWM/IPC sessions start only after functional discovery");
     Serial.println("[BOOT] BdyCM 726->72E remains on CAN1 after proven C104 wake/session 01");
+    Serial.println("[BOOT] Confirmed PID/DID gauges only; raw test DIDs removed");
+    Serial.println("[BOOT] Trip computer: This Drive + persistent Trip A, 80 L tank");
     Serial.println("[BOOT] Read-only live data; DTC clearing is not present");
+
+    beginTripComputer(millis());
 
     Serial.printf("[CAN1] %s at 500 kbit/s\n", startCan1() ? "started" : "FAILED");
     Serial.printf("[CAN2] %s at 500 kbit/s\n", startCan2() ? "started" : "FAILED");
     beginCan2Discovery(millis());
 
-    if (dashboard.begin(statusJson))
+    if (dashboard.begin(statusJson, resetTripAFromDashboard))
     {
         Serial.printf("[WEB] SSID %s\n", ProjectConfig::kApSsid);
         Serial.println("[WEB] Open http://192.168.8.1/");
@@ -1155,7 +1383,6 @@ void setupGreatScan()
 
 void loopGreatScan()
 {
-    dashboard.tick();
     pollCanFrames();
 
     const uint32_t nowMs = millis();
@@ -1164,6 +1391,8 @@ void loopGreatScan()
     tickCan2Discovery(nowMs);
     scheduleBus(CanBus::Can1, nowMs);
     scheduleBus(CanBus::Can2, nowMs);
+    tickTripComputer(nowMs);
+    dashboard.tick();
 
     delay(2);
 }
