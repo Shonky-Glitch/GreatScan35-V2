@@ -176,6 +176,8 @@ bool decodeFordDid(
         updateMetric(output.tcmShiftInputRaw, static_cast<float>(be32(value)), nowMs);
     else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E1B && valueLength >= 2)
         updateMetric(output.tcmOutputShaftRpm, be16(value) / 4.0f, nowMs);
+    else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E1C && valueLength >= 2)
+        updateMetric(output.tcmAtfC, static_cast<float>(be16(value)) * 5.0f / 72.0f - 17.0f, nowMs);
     else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E1D && valueLength >= 2)
         updateMetric(output.tcmTemperatureSensorVoltageV, be16(value) / 1000.0f, nowMs);
     else if (responseId == FordRoutes::Tcm.responseId && did == 0x1E23 && valueLength >= 1)
@@ -188,6 +190,10 @@ bool decodeFordDid(
         updateMetric(output.tcmSupplyVoltageV, be16(value) / 1000.0f, nowMs);
     else if (responseId == FordRoutes::Ipc.responseId && did == 0x404C && valueLength >= 3)
         updateMetric(output.odometerKm, be24(value) / 10.0f, nowMs);
+    else if (responseId == FordRoutes::Ipc.responseId && did == 0x61A5 && valueLength >= 4)
+        updateMetric(output.cornerLampDashDimActive, (be32(value) & 0x00800000U) != 0U ? 1.0f : 0.0f, nowMs);
+    else if (responseId == FordRoutes::Pscm.responseId && did == 0x3302 && valueLength >= 2)
+        updateMetric(output.steeringWheelAngleDeg, be16(value) / 10.0f - 780.0f, nowMs);
     else if (responseId == FordRoutes::Bdycm.responseId && did == 0x4028 && valueLength >= 1)
         updateMetric(output.batterySocPct, value[0], nowMs);
     else if (responseId == FordRoutes::Bdycm.responseId && did == 0x4029 && valueLength >= 1)

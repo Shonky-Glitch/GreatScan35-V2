@@ -1,9 +1,11 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 
 #include "decoders.h"
+#include "dtc.h"
 #include "functional_discovery.h"
 #include "isotp.h"
 #include "trip_computer.h"
@@ -46,6 +48,36 @@ int main()
     assert(FordRoutes::Bdycm.bus == CanBus::Can1);
     assert(FordRoutes::Bdycm.requestId == 0x726);
     assert(FordRoutes::Bdycm.responseId == 0x72E);
+    assert(FordPx2Profile::ModuleCount == 14);
+    assert(std::strcmp(FordPx2Profile::Modules[0].route.name, "PCM") == 0);
+    assert(FordPx2Profile::Modules[0].session == DiagnosticSessionRequirement::None);
+    assert(std::strcmp(FordPx2Profile::Modules[2].route.name, "BdyCM") == 0);
+    assert(FordPx2Profile::Modules[2].session == DiagnosticSessionRequirement::Default);
+    assert(std::strcmp(FordPx2Profile::Modules[4].route.name, "GWM") == 0);
+    assert(FordPx2Profile::Modules[4].session == DiagnosticSessionRequirement::Default);
+    assert(std::strcmp(FordPx2Profile::Modules[5].route.name, "IPC") == 0);
+    assert(FordPx2Profile::Modules[5].session == DiagnosticSessionRequirement::Extended);
+    assert(std::strcmp(FordPx2Profile::Modules[13].route.name, "FCIM") == 0);
+
+    DtcReport dtcReport;
+    const uint8_t emptyDtcResponse[] = {0x59, 0x02, 0xFF};
+    assert(parseDtcReport(emptyDtcResponse, sizeof(emptyDtcResponse), dtcReport) == DtcParseResult::Complete);
+    assert(dtcReport.reportedCount == 0);
+
+    // Captured BdyCM response from Decoding 2000 log_001.csv.
+    const uint8_t capturedBdycmDtcResponse[] = {0x59, 0x02, 0xCA, 0xC2, 0x53, 0x87, 0x0A};
+    assert(parseDtcReport(capturedBdycmDtcResponse, sizeof(capturedBdycmDtcResponse), dtcReport) == DtcParseResult::Complete);
+    assert(dtcReport.reportedCount == 1);
+    char dtcCode[9] = {};
+    char dtcRaw[12] = {};
+    assert(formatDtcCode(dtcReport.records[0], dtcCode, sizeof(dtcCode)));
+    assert(formatDtcRaw(dtcReport.records[0], dtcRaw, sizeof(dtcRaw)));
+    assert(std::strcmp(dtcCode, "U0253:87") == 0);
+    assert(std::strcmp(dtcRaw, "C2 53 87 0A") == 0);
+    assert(std::strcmp(dtcStatusLabel(dtcReport.records[0].status), "Stored") == 0);
+
+    const uint8_t malformedDtcResponse[] = {0x59, 0x02, 0xCA, 0xC2};
+    assert(parseDtcReport(malformedDtcResponse, sizeof(malformedDtcResponse), dtcReport) == DtcParseResult::Malformed);
 
     LiveData data;
     const uint8_t rpm[] = {0x1F, 0x40};
@@ -137,6 +169,9 @@ int main()
     const uint8_t outputShaft[] = {0x2D, 0xD2};
     assert(decodeFordDid(0x7E9, 0x1E1B, outputShaft, sizeof(outputShaft), 260, data));
     assert(near(data.tcmOutputShaftRpm.value, 2932.5f));
+    const uint8_t atfTemperature[] = {0x03, 0x4F};
+    assert(decodeFordDid(0x7E9, 0x1E1C, atfTemperature, sizeof(atfTemperature), 263, data));
+    assert(near(data.tcmAtfC.value, 41.8194f));
     const uint8_t temperatureSensorVoltage[] = {0x01, 0xDE};
     assert(decodeFordDid(0x7E9, 0x1E1D, temperatureSensorVoltage, sizeof(temperatureSensorVoltage), 265, data));
     assert(near(data.tcmTemperatureSensorVoltageV.value, 0.478f));
@@ -154,6 +189,18 @@ int main()
     const uint8_t odometer[] = {0x1B, 0xA2, 0xE7};
     assert(decodeFordDid(0x728, 0x404C, odometer, sizeof(odometer), 290, data));
     assert(near(data.odometerKm.value, 181117.5f));
+    const uint8_t cornerLampOff[] = {0x00, 0x00, 0x04, 0x00};
+    assert(decodeFordDid(0x728, 0x61A5, cornerLampOff, sizeof(cornerLampOff), 291, data));
+    assert(near(data.cornerLampDashDimActive.value, 0.0f));
+    const uint8_t cornerLampOn[] = {0x00, 0x80, 0x04, 0x00};
+    assert(decodeFordDid(0x728, 0x61A5, cornerLampOn, sizeof(cornerLampOn), 292, data));
+    assert(near(data.cornerLampDashDimActive.value, 1.0f));
+    const uint8_t steeringCenter[] = {0x1E, 0x85};
+    assert(decodeFordDid(0x738, 0x3302, steeringCenter, sizeof(steeringCenter), 293, data));
+    assert(near(data.steeringWheelAngleDeg.value, 1.3f));
+    const uint8_t steeringFullRight[] = {0x07, 0x82};
+    assert(decodeFordDid(0x738, 0x3302, steeringFullRight, sizeof(steeringFullRight), 294, data));
+    assert(near(data.steeringWheelAngleDeg.value, -587.8f));
     const uint8_t batterySoc[] = {0x55};
     assert(decodeFordDid(0x72E, 0x4028, batterySoc, sizeof(batterySoc), 295, data));
     assert(near(data.batterySocPct.value, 85.0f));

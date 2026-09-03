@@ -17,6 +17,20 @@ struct ModuleRoute
     const char* name;
 };
 
+enum class DiagnosticSessionRequirement : uint8_t
+{
+    None,
+    Default,
+    Extended,
+};
+
+struct ConfirmedModuleAccess
+{
+    ModuleRoute route;
+    const char* fullName;
+    DiagnosticSessionRequirement session;
+};
+
 namespace FordRoutes
 {
 constexpr ModuleRoute Pcm{CanBus::Can1, 0x7E0, 0x7E8, "PCM"};
@@ -34,6 +48,30 @@ constexpr ModuleRoute Rtm{CanBus::Can2, 0x751, 0x759, "RTM"};
 constexpr ModuleRoute Abs{CanBus::Can2, 0x760, 0x768, "ABS"};
 constexpr ModuleRoute Trm{CanBus::Can2, 0x791, 0x799, "TRM"};
 constexpr ModuleRoute Fcim{CanBus::Can2, 0x7A7, 0x7AF, "FCIM"};
+}
+
+namespace FordPx2Profile
+{
+// Authoritative Decoding 2000 physical-access profile. Keep this list fixed to
+// vehicle-confirmed modules; discovery and diagnostic scans must not add IDs.
+constexpr ConfirmedModuleAccess Modules[] = {
+    {FordRoutes::Pcm, "Powertrain Control Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Tcm, "Transmission Control Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Bdycm, "Body Control Module", DiagnosticSessionRequirement::Default},
+    {FordRoutes::Ipma, "Image Processing Module A", DiagnosticSessionRequirement::None},
+    {FordRoutes::Gwm, "Gateway Module", DiagnosticSessionRequirement::Default},
+    {FordRoutes::Ipc, "Instrument Panel Cluster", DiagnosticSessionRequirement::Extended},
+    {FordRoutes::Sccm, "Steering Column Control Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Acm, "Audio Control Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Pscm, "Power Steering Control Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Rcm, "Restraints Control Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Rtm, "Radio Transceiver Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Abs, "Anti-Lock Brake System", DiagnosticSessionRequirement::None},
+    {FordRoutes::Trm, "Trailer Module", DiagnosticSessionRequirement::None},
+    {FordRoutes::Fcim, "Front Controls Interface Module", DiagnosticSessionRequirement::None},
+};
+constexpr size_t ModuleCount = sizeof(Modules) / sizeof(Modules[0]);
+static_assert(ModuleCount == 14, "The confirmed PX2 diagnostic profile must remain fixed at 14 modules");
 }
 
 struct Metric
@@ -96,12 +134,15 @@ struct LiveData
     Metric tcmCommandedGear;
     Metric tcmShiftInputRaw;
     Metric tcmOutputShaftRpm;
+    Metric tcmAtfC;
     Metric tcmTemperatureSensorVoltageV;
     Metric tcmRangeSelectorRaw;
     Metric tcmRpm;
     Metric tcmSpeedKph;
     Metric tcmSupplyVoltageV;
     Metric odometerKm;
+    Metric steeringWheelAngleDeg;
+    Metric cornerLampDashDimActive;
     Metric batterySocPct;
     Metric batteryTempC;
     Metric batteryVoltageV;

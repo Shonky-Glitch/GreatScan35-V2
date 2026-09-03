@@ -35,6 +35,7 @@ constexpr uint32_t kLiveMetricStaleMs = 2500;
 constexpr uint32_t kSlowMetricStaleMs = 7000;
 constexpr uint32_t kEngineRunningStaleMs = 5000;
 constexpr uint32_t kTripSaveIntervalMs = 60000;
+constexpr uint32_t kDtcModuleAccessTimeoutMs = 12000;
 constexpr float kTankCapacityL = 80.0f;
 constexpr float kInstantEconomyMinimumSpeedKph = 5.0f;
 constexpr float kRangeMinimumTripDistanceKm = 1.0f;

@@ -6,6 +6,7 @@ c++ -std=c++17 -Wall -Wextra -Werror \
   tests/native_smoke.cpp \
   src/core/isotp.cpp \
   src/core/decoders.cpp \
+  src/core/dtc.cpp \
   src/core/trip_computer.cpp \
   -o /tmp/greatscan35_v2_native_tests
 

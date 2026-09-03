@@ -15,21 +15,31 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
   <meta name="theme-color" content="#101820">
   <title>GreatScan 3.5 V2</title>
   <style>
-    :root{color-scheme:dark;--bg:#101820;--panel:#17232d;--line:#32414c;--text:#f4f1e8;--muted:#9eabb3;--hot:#ffb000;--good:#3ddc97;--bad:#ff5a5f}
-    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(145deg,#101820,#15242b 58%,#263139);color:var(--text);font-family:Arial,sans-serif}
-    header{position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:17px 18px;background:rgba(16,24,32,.97);border-bottom:1px solid var(--line)}
+    :root{color-scheme:dark;--bg:#101820;--bg-mid:#15242b;--bg-end:#263139;--chrome:rgba(16,24,32,.97);--panel:#17232d;--line:#32414c;--text:#f4f1e8;--muted:#9eabb3;--hot:#ffb000;--good:#3ddc97;--bad:#ff5a5f}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(145deg,var(--bg),var(--bg-mid) 58%,var(--bg-end));color:var(--text);font-family:Arial,sans-serif;transition:background .35s ease,color .35s ease}body.dimmed{--bg:#020405;--bg-mid:#05090c;--bg-end:#080d11;--chrome:rgba(2,4,5,.98);--panel:#090f13;--line:#17232b;--text:#b8bec2;--muted:#65717a;--hot:#9d6c00;--good:#1d845c;--bad:#a8383b}
+    header{position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:17px 18px;background:var(--chrome);border-bottom:1px solid var(--line)}
     h1{margin:0;font-size:1.25rem}.link{font-weight:800;color:var(--bad)}.link.online{color:var(--good)}
-    nav{position:sticky;top:59px;z-index:3;display:flex;gap:5px;overflow-x:auto;padding:8px 10px;background:rgba(16,24,32,.97);border-bottom:1px solid var(--line);scrollbar-width:none}
+    nav{position:sticky;top:59px;z-index:3;display:flex;gap:5px;overflow-x:auto;padding:8px 10px;background:var(--chrome);border-bottom:1px solid var(--line);scrollbar-width:none}
     nav::-webkit-scrollbar{display:none}button{font:700 .83rem Arial,sans-serif;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:9px 12px;white-space:nowrap}button.active{color:#101820;background:var(--hot);border-color:var(--hot)}
     main{width:min(100%,960px);margin:auto;padding:12px 12px 32px}.page{display:none}.page.active{display:block}
     .primary,.grid,.reference,.trip-grid{display:grid;gap:1px;background:var(--line);border:1px solid var(--line)}.primary{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:repeat(3,1fr)}.reference{grid-template-columns:1fr 1fr;margin-top:10px}.trip-grid{grid-template-columns:repeat(2,1fr)}
     .hero,.metric,.reference>div{min-width:0;background:var(--panel)}.hero{text-align:center;padding:20px 6px}.hero label,.metric span,.reference label,.group h2,.hint{color:var(--muted)}
     .hero output{display:block;color:var(--hot);font:800 clamp(1.7rem,8vw,2.8rem) Consolas,monospace;margin-top:6px;white-space:nowrap}.hero small,.metric small{display:block;margin-top:5px;color:#71818b;font-size:.7rem}
-    .reference>div{padding:11px 14px}.reference output{display:block;margin-top:5px;font:700 1rem Consolas,monospace}.reference .online{color:var(--good)}
+    .reference>div{padding:11px 14px}.reference output{display:block;margin-top:5px;font:700 1rem Consolas,monospace}.reference .online{color:var(--good)}.drive-reference .can2-under{grid-column:1/-1;text-align:center;padding:8px 14px}
     .group{margin-top:14px;border:1px solid var(--line);border-top:3px solid var(--hot);background:var(--panel)}.group h2{margin:0;padding:12px 14px;border-bottom:1px solid var(--line);font-size:.9rem;text-transform:uppercase}.group .grid{border:0}
     .metric{padding:13px}.metric span,.metric output{display:block}.metric output{margin-top:7px;font:700 1.08rem Consolas,monospace;word-break:break-word}
+    .steering-visual{padding:18px 14px 20px;text-align:center}.steering-visual svg{display:block;width:min(100%,360px);height:auto;margin:auto}.steering-visual .car-shell{fill:var(--bg);stroke:var(--muted);stroke-width:3}.steering-visual .window{fill:var(--panel);stroke:var(--line);stroke-width:2}.steering-visual .axle{stroke:var(--line);stroke-width:5}.steering-visual .wheel{fill:var(--hot)}.steering-visual .rear-wheel{fill:var(--line)}.steering-visual.unavailable .front-wheel{opacity:.35}.steering-visual output{display:block;margin-top:8px;color:var(--hot);font:800 1.7rem Consolas,monospace}.steering-visual small{display:block;margin-top:5px;color:var(--muted);font-size:.72rem}
     .trip-switch{display:flex;gap:8px;margin:0 0 10px}.trip-switch button{flex:1}.trip-pane{display:none}.trip-pane.active{display:block}.trip-economy{margin-bottom:10px;border-top:3px solid var(--hot)}
     .reset{width:100%;margin-top:14px;padding:14px;color:var(--bad);background:transparent;border-color:var(--bad);touch-action:none}.reset.holding{color:#101820;background:var(--bad)}
+    .dtc-warning{padding:14px;border:1px solid var(--line);border-left:4px solid var(--hot);background:var(--panel);font-weight:800}.dtc-warning.running{border-left-color:var(--bad);color:var(--bad)}
+    .dtc-panel{padding:18px 14px}.dtc-panel h3{margin:0 0 8px;font-size:1.05rem}.dtc-panel p{margin:6px 0;color:var(--muted);line-height:1.45}.dtc-panel strong{color:var(--text)}
+    .dtc-tag{display:inline-block;margin-bottom:12px;padding:4px 7px;border:1px solid var(--hot);border-radius:4px;color:var(--hot);font:800 .68rem Arial,sans-serif;letter-spacing:.06em}
+    .dtc-action,.dtc-placeholder{width:100%;margin-top:14px;padding:14px}.dtc-action{color:#101820;background:var(--hot);border-color:var(--hot)}.dtc-placeholder:disabled{opacity:.55}
+    .dtc-current{margin:14px 0;padding:12px;background:#101820;border:1px solid var(--line)}.dtc-current span{display:block;color:var(--muted);font-size:.75rem;text-transform:uppercase}.dtc-current strong{display:block;margin-top:6px;font:800 1.2rem Consolas,monospace}
+    .dtc-progress{height:12px;overflow:hidden;border:1px solid var(--line);background:#101820}.dtc-progress>div{height:100%;width:0;background:var(--hot);transition:width .2s ease}.dtc-progress-label{display:flex;justify-content:space-between;margin-top:7px;color:var(--muted);font:700 .78rem Consolas,monospace}
+    .dtc-summary{display:flex;justify-content:space-between;gap:12px;padding:13px 14px;border-bottom:1px solid var(--line);color:var(--muted)}.dtc-summary strong{color:var(--text)}
+    .dtc-list{display:grid;gap:1px;background:var(--line)}.dtc-module{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:14px;border:0;border-radius:0;background:var(--panel);text-align:left}.dtc-module>span:first-child{min-width:0}.dtc-module strong,.dtc-module small{display:block}.dtc-module strong{color:var(--text);font:800 1rem Consolas,monospace}.dtc-module small{overflow:hidden;margin-top:4px;color:var(--muted);font-weight:400;text-overflow:ellipsis}.dtc-module .dtc-count{color:var(--muted);font:800 .86rem Consolas,monospace}.dtc-module.ok .dtc-count{color:var(--good)}.dtc-module.warning{box-shadow:inset 4px 0 var(--hot)}.dtc-module.warning .dtc-count{color:var(--hot)}.dtc-module.failed{box-shadow:inset 4px 0 var(--bad)}.dtc-module.failed .dtc-count{color:var(--bad)}
+    .dtc-back{margin-bottom:10px}.dtc-detail-title{padding:16px 14px;border:1px solid var(--line);border-top:3px solid var(--hot);background:var(--panel)}.dtc-detail-title h2{margin:0;font:800 1.35rem Consolas,monospace}.dtc-detail-title p{margin:6px 0 0;color:var(--muted)}.dtc-record{margin-top:10px;padding:14px;border:1px solid var(--line);background:var(--panel)}.dtc-record h3{margin:0;color:var(--hot);font:800 1.25rem Consolas,monospace}.dtc-record p{margin:7px 0;color:var(--muted)}.dtc-record dl{display:grid;grid-template-columns:auto 1fr;gap:7px 10px;margin:12px 0 0}.dtc-record dt{color:var(--muted)}.dtc-record dd{min-width:0;margin:0;font-family:Consolas,monospace;word-break:break-word}.dtc-empty{margin-top:10px;padding:18px 14px;border:1px solid var(--line);background:var(--panel);color:var(--muted);text-align:center}
     footer{text-align:center;color:var(--muted);padding:20px 8px}.bus{font:700 .92rem Consolas,monospace}.hint{margin-top:8px;font-size:.8rem}
     @media(max-width:600px){.primary,.grid{grid-template-columns:repeat(2,1fr)}.hero{padding:18px 5px}.metric{padding:12px 10px}nav{top:58px}}
   </style>
@@ -37,7 +47,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
 <body>
   <header><h1>GREATSCAN 3.5 V2</h1><span id="link" class="link">CONNECTING</span></header>
   <nav id="tabs">
-    <button class="active" data-page="drive">DRIVE</button><button data-page="trip">TRIP</button><button data-page="engine">ENGINE</button><button data-page="dpf">FUEL/DPF</button><button data-page="trans">TRANS</button><button data-page="vehicle">VEHICLE</button><button data-page="reference">REFERENCE</button>
+    <button class="active" data-page="drive">DRIVE</button><button data-page="trip">TRIP</button><button data-page="engine">ENGINE</button><button data-page="dpf">FUEL/DPF</button><button data-page="trans">TRANS</button><button data-page="vehicle">VEHICLE</button><button data-page="dtc">DTC</button><button data-page="reference">REFERENCE</button>
   </nav>
   <main>
     <section id="drive" class="page active">
@@ -49,18 +59,11 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
         <div class="hero"><label>COOLANT</label><output data-key="coolant" data-decimals="0" data-unit=" °C">--</output><small>PID 05</small></div>
         <div class="hero"><label>FUEL LEFT</label><output data-key="fuelRemaining" data-decimals="1" data-unit=" L">--</output><small>80 L TANK</small></div>
       </div>
-      <div class="reference">
-        <div><label>CAN2 / IPC</label><output id="can2ref">--</output></div>
+      <div class="reference drive-reference">
+        <div><label>ATF TEMP · TCM 1E1C</label><output data-key="tcmAtf" data-decimals="1" data-unit=" °C">--</output></div>
         <div><label>ODOMETER · IPC 404C</label><output data-key="odometer" data-decimals="1" data-unit=" km">--</output></div>
+        <div class="can2-under"><label>CAN2 / IPC</label><output id="can2ref">--</output></div>
       </div>
-      <div class="group"><h2>Driving detail</h2><div class="grid">
-        <div class="metric"><span>Actual engaged gear</span><output data-key="engagedGear" data-format="gear">--</output><small>PCM 1E1F</small></div>
-        <div class="metric"><span>Commanded gear</span><output data-key="commandedGear" data-format="gear">--</output><small>TCM 1E12</small></div>
-        <div class="metric"><span>Range selector</span><output data-key="rangeSelector" data-format="range">--</output><small>TCM 1E23</small></div>
-        <div class="metric"><span>Instant economy</span><output data-key="economyDisplay">--</output></div>
-        <div class="metric"><span>Fuel rate</span><output data-key="fuelRate" data-decimals="2" data-unit=" L/h">--</output></div>
-        <div class="metric"><span>Outside temperature</span><output data-key="outsideAir" data-decimals="1" data-unit=" °C">--</output><small>PCM DD05</small></div>
-      </div></div>
     </section>
 
     <section id="trip" class="page">
@@ -140,6 +143,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
         <div class="metric"><span>Range selector</span><output data-key="rangeSelector" data-format="range">--</output><small>TCM 1E23</small></div>
         <div class="metric"><span>Sport/manual input</span><output data-key="shiftInput" data-format="shift">--</output><small>TCM 1E18</small></div>
         <div class="metric"><span>Output-shaft speed</span><output data-key="outputShaft" data-decimals="0" data-unit=" rpm">--</output><small>TCM 1E1B</small></div>
+        <div class="metric"><span>ATF temperature</span><output data-key="tcmAtf" data-decimals="1" data-unit=" °C">--</output><small>TCM 1E1C</small></div>
         <div class="metric"><span>Temperature-sensor voltage</span><output data-key="tcmTempSensorVoltage" data-decimals="3" data-unit=" V">--</output><small>TCM 1E1D · not ATF °C</small></div>
         <div class="metric"><span>TCM supply voltage</span><output data-key="tcmVoltage" data-decimals="3" data-unit=" V">--</output><small>TCM F442</small></div>
         <div class="metric"><span>TCM high-resolution speed</span><output data-key="tcmSpeedHigh" data-decimals="1" data-unit=" km/h">--</output><small>TCM 1505</small></div>
@@ -160,7 +164,41 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
         <div class="metric"><span>Ambient temperature</span><output data-key="ambient" data-decimals="1" data-unit=" °C">--</output><small>PID 46</small></div>
         <div class="metric"><span>Distance with MIL on</span><output data-key="distanceMilOn" data-decimals="0" data-unit=" km">--</output><small>PID 21</small></div>
         <div class="metric"><span>Distance since codes cleared</span><output data-key="distanceSinceClear" data-decimals="0" data-unit=" km">--</output><small>PID 31</small></div>
+        <div class="metric"><span>Automatic screen dimmer</span><output data-key="cornerLampDim" data-format="dimmer">--</output><small>IPC 61A5 · CORNER LAMP</small></div>
       </div></div>
+      <div class="group"><h2>Steering</h2>
+        <div id="steeringVisual" class="steering-visual unavailable">
+          <svg viewBox="0 0 320 190" role="img" aria-label="Top view of front-wheel steering angle">
+            <line class="axle" x1="70" y1="48" x2="250" y2="48"/>
+            <line class="axle" x1="70" y1="145" x2="250" y2="145"/>
+            <rect class="rear-wheel" x="49" y="122" width="24" height="48" rx="7"/>
+            <rect class="rear-wheel" x="247" y="122" width="24" height="48" rx="7"/>
+            <path class="car-shell" d="M112 12 Q160 0 208 12 L228 55 L218 160 Q160 181 102 160 L92 55 Z"/>
+            <path class="window" d="M119 38 Q160 28 201 38 L211 76 H109 Z"/>
+            <path class="window" d="M109 88 H211 L205 142 Q160 156 115 142 Z"/>
+            <g id="frontWheelLeft" class="front-wheel"><rect class="wheel" x="49" y="24" width="24" height="48" rx="7"/></g>
+            <g id="frontWheelRight" class="front-wheel"><rect class="wheel" x="247" y="24" width="24" height="48" rx="7"/></g>
+          </svg>
+          <output data-key="steeringAngle" data-decimals="1" data-unit=" °">--</output>
+          <small>STEERING WHEEL ANGLE · PSCM 3302</small>
+        </div>
+      </div>
+    </section>
+
+    <section id="dtc" class="page">
+      <div id="dtcOverview">
+        <div id="dtcEngineWarning" class="dtc-warning">Full scan recommended with engine OFF</div>
+        <div id="dtcState" class="group" aria-live="polite"></div>
+        <div class="group"><h2>Saved scans</h2><div class="dtc-panel">
+          <p>Scan history storage is planned for a later phase.</p>
+          <button class="dtc-placeholder" disabled>SAVED SCANS · COMING LATER</button>
+        </div></div>
+      </div>
+      <div id="dtcDetail" hidden>
+        <button id="dtcBack" class="dtc-back">‹ BACK TO SCAN</button>
+        <div id="dtcDetailTitle" class="dtc-detail-title"></div>
+        <div id="dtcDetailRecords"></div>
+      </div>
     </section>
 
     <section id="reference" class="page">
@@ -185,33 +223,72 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
     <footer><div id="bus" class="bus">CAN1 -- | CAN2 --</div><div class="hint">Values change to -- when diagnostic data becomes stale.</div></footer>
   </main>
   <script>
-    const outputs=[...document.querySelectorAll('output[data-key]')],link=document.getElementById('link'),bus=document.getElementById('bus'),can2ref=document.getElementById('can2ref');
+    const outputs=[...document.querySelectorAll('output[data-key]')],link=document.getElementById('link'),bus=document.getElementById('bus'),can2ref=document.getElementById('can2ref'),steeringVisual=document.getElementById('steeringVisual'),frontWheelLeft=document.getElementById('frontWheelLeft'),frontWheelRight=document.getElementById('frontWheelRight'),themeColor=document.querySelector('meta[name="theme-color"]');
     const rangeNames={70:'P',60:'R',50:'N',46:'D',10:'S'},shiftNames={458752:'D',196608:'S',65536:'S−',131072:'S+'};
+    const DtcModuleState=Object.freeze({NotScanned:'notScanned',Scanning:'scanning',NoDtcs:'noDtcs',DtcsPresent:'dtcsPresent',NoResponse:'noResponse',Error:'error'});
+    const dtcStateEl=document.getElementById('dtcState'),dtcOverview=document.getElementById('dtcOverview'),dtcDetail=document.getElementById('dtcDetail'),dtcDetailTitle=document.getElementById('dtcDetailTitle'),dtcDetailRecords=document.getElementById('dtcDetailRecords'),dtcEngineWarning=document.getElementById('dtcEngineWarning');
+    let dtcModules=[],dtcScan={phase:'notScanned',completed:0,total:14,moduleIndex:0,currentModule:'',message:''},dtcPollBusy=false;
     function duration(value){if(value===null||value===undefined)return'--';const seconds=Math.max(0,Math.round(value)),h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`}
     function gear(value){return Number.isFinite(value)&&value>=1&&value<=10?String(Math.round(value)):'--'}
-    function formatted(el,value){if(value===null||value===undefined)return'--';if(el.dataset.format==='duration')return duration(value);if(el.dataset.format==='gear')return gear(value);if(el.dataset.format==='range')return rangeNames[value]||'--';if(el.dataset.format==='shift')return shiftNames[value]||'--';if(typeof value==='number'&&el.dataset.decimals!==undefined)value=value.toFixed(Number(el.dataset.decimals));return value+(el.dataset.unit||'')}
+    function formatted(el,value){if(value===null||value===undefined)return'--';if(el.dataset.format==='duration')return duration(value);if(el.dataset.format==='gear')return gear(value);if(el.dataset.format==='range')return rangeNames[value]||'--';if(el.dataset.format==='shift')return shiftNames[value]||'--';if(el.dataset.format==='dimmer')return value===1?'DIM':'DAY';if(typeof value==='number'&&el.dataset.decimals!==undefined)value=value.toFixed(Number(el.dataset.decimals));return value+(el.dataset.unit||'')}
     function show(el,value){el.textContent=formatted(el,value)}
+    function updateSteeringGraphic(value){const valid=typeof value==='number'&&Number.isFinite(value),angle=valid?Math.max(-32,Math.min(32,-value*32/600)):0;frontWheelLeft.setAttribute('transform',`rotate(${angle} 61 48)`);frontWheelRight.setAttribute('transform',`rotate(${angle} 259 48)`);steeringVisual.classList.toggle('unavailable',!valid)}
+    function updateDimming(value){if(value===null||value===undefined)return;const dimmed=value===1;document.body.classList.toggle('dimmed',dimmed);themeColor.setAttribute('content',dimmed?'#020405':'#101820')}
     function can2Label(d){if(!d.can2Started)return'FAILED';const m=[];if(d.can2GwmPresent)m.push('GWM');if(d.can2IpcPresent)m.push('IPC');const found=(d.can2ResponderCount??m.length)+'/2',names=m.length?' '+m.join('+'):'';if(d.can2Discovering)return'DISCOVERING '+found+names;if(d.can2DiscoveryWaiting)return'NO MODULES (RETRYING)';return(d.can2DiagnosticLive?'LIVE ':'IDLE ')+found+names}
     function derive(d){d.primarySpeed=d.speedHigh??d.speed;d.boostPsi=d.boost===null?null:d.boost*.14503774;d.driveMaxBoostPsi=d.driveMaxBoost===null?null:d.driveMaxBoost*.14503774;d.tripAMaxBoostPsi=d.tripAMaxBoost===null?null:d.tripAMaxBoost*.14503774;const selector=rangeNames[d.rangeSelector],engaged=gear(d.engagedGear);d.gearDisplay=selector?(engaged!=='--'&&(selector==='D'||selector==='S')?selector+' · '+engaged:selector):engaged;d.economyDisplay=d.instantEconomy!==null?Number(d.instantEconomy).toFixed(1)+' L/100 km':(d.engineRunning&&d.fuelRate!==null?Number(d.fuelRate).toFixed(2)+' L/h':'--')}
-    async function poll(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw 0;const d=await response.json();derive(d);outputs.forEach(el=>show(el,d[el.dataset.key]));const c2=can2Label(d);can2ref.textContent=c2;can2ref.className=d.can2DiagnosticLive?'online':'';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent=c2;el.className='can2-copy '+(d.can2DiagnosticLive?'online':'')});link.textContent=(d.can1Traffic||d.can2Traffic)?'CAN LIVE':'NO CAN DATA';link.className=(d.can1Traffic||d.can2Traffic)?'link online':'link';bus.textContent='CAN1 '+(d.can1Traffic?'LIVE':'IDLE')+' | CAN2 '+c2}catch(error){link.textContent='WIFI OFFLINE';link.className='link';can2ref.textContent='--';can2ref.className='';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent='--';el.className='can2-copy'})}}
-    document.querySelectorAll('#tabs button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('#tabs button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.page').forEach(page=>page.classList.toggle('active',page.id===button.dataset.page))}));
+    function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]))}
+    function dtcStateLabel(module){if(module.state===DtcModuleState.NoDtcs)return'0 DTC';if(module.state===DtcModuleState.DtcsPresent)return module.dtcCount+' DTC';if(module.state===DtcModuleState.NoResponse)return'NO RESPONSE';if(module.state===DtcModuleState.Error)return'ERROR';if(module.state===DtcModuleState.Scanning)return'SCANNING';return'NOT SCANNED'}
+    function dtcStateClass(state){if(state===DtcModuleState.NoDtcs)return'ok';if(state===DtcModuleState.DtcsPresent)return'warning';if(state===DtcModuleState.NoResponse||state===DtcModuleState.Error)return'failed';return''}
+    function renderDtcOverview(){
+      if(dtcScan.phase==='scanning'){
+        const percent=dtcScan.total?Math.round(dtcScan.completed*100/dtcScan.total):0;
+        dtcStateEl.innerHTML=`<h2>Full vehicle scan</h2><div class="dtc-panel"><span class="dtc-tag">READ ONLY · LIVE VEHICLE</span><h3>Scanning module ${dtcScan.moduleIndex} of ${dtcScan.total}</h3><div class="dtc-current"><span>Current module</span><strong>${escapeHtml(dtcScan.currentModule)}</strong></div><div class="dtc-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div style="width:${percent}%"></div></div><div class="dtc-progress-label"><span>PROGRESS</span><strong>${percent}%</strong></div><p>${escapeHtml(dtcScan.message||'Reading confirmed PX2 modules. You can continue using the other pages.')}</p></div>`;
+        return;
+      }
+      if(dtcScan.phase==='complete'){
+        const totalDtcs=dtcModules.reduce((sum,module)=>sum+module.dtcCount,0),responded=dtcModules.filter(module=>module.state!==DtcModuleState.NoResponse&&module.state!==DtcModuleState.Error).length;
+        const rows=dtcModules.map(module=>`<button class="dtc-module ${dtcStateClass(module.state)}" data-dtc-module="${escapeHtml(module.moduleName)}"><span><strong>${escapeHtml(module.moduleName)}</strong><small>${escapeHtml(module.fullName)}</small></span><span class="dtc-count">${escapeHtml(dtcStateLabel(module))}</span></button>`).join('');
+        dtcStateEl.innerHTML=`<h2>Scan complete</h2><div class="dtc-summary"><span><strong>${responded}/${dtcScan.total}</strong> responded</span><span><strong>${totalDtcs}</strong> DTC</span></div><div class="dtc-list">${rows}</div><div class="dtc-panel"><span class="dtc-tag">READ ONLY · CLEARING DISABLED</span><button id="startDtcScan" class="dtc-action">RESCAN</button></div>`;
+      }else if(dtcScan.phase==='error'){
+        dtcStateEl.innerHTML=`<h2>DTC scan error</h2><div class="dtc-panel"><p>${escapeHtml(dtcScan.message||'The scan could not be started.')}</p><button id="startDtcScan" class="dtc-action">TRY AGAIN</button></div>`;
+      }else{
+        dtcStateEl.innerHTML='<h2>DTC scan</h2><div class="dtc-panel"><span class="dtc-tag">PHASE 2 · READ ONLY</span><h3>Ignition ON<br>Engine OFF</h3><p>For best full-module access.</p><p>The scan reads only the 14 confirmed PX2 modules. DTC clearing is not implemented.</p><button id="startDtcScan" class="dtc-action">START FULL SCAN</button></div>';
+      }
+      const startButton=document.getElementById('startDtcScan');if(startButton)startButton.addEventListener('click',startFullDtcScan);
+      document.querySelectorAll('[data-dtc-module]').forEach(button=>button.addEventListener('click',()=>openModuleDtcDetails(button.dataset.dtcModule)));
+    }
+    async function pollDtc(){if(dtcPollBusy)return;dtcPollBusy=true;try{const response=await fetch('/api/dtc/status',{cache:'no-store'});if(!response.ok)throw 0;const data=await response.json();dtcModules=Array.isArray(data.modules)?data.modules:[];dtcScan={...dtcScan,...data,message:data.message||''};renderDtcOverview()}catch(error){if(dtcScan.phase!=='scanning'){dtcScan={...dtcScan,phase:'error',message:'The DTC backend is unavailable.'};renderDtcOverview()}else{dtcScan={...dtcScan,message:'Waiting for the DTC backend…'};renderDtcOverview()}}finally{dtcPollBusy=false}}
+    async function startFullDtcScan(){dtcScan={...dtcScan,phase:'scanning',completed:0,moduleIndex:1,currentModule:'Preparing…',message:'Starting read-only scan…'};renderDtcOverview();try{const response=await fetch('/api/dtc/scan',{method:'POST'});if(!response.ok&&response.status!==409)throw 0;await pollDtc()}catch(error){dtcScan={...dtcScan,phase:'error',message:'The read-only scan could not be started.'};renderDtcOverview()}}
+    function openModuleDtcDetails(moduleName){const module=dtcModules.find(item=>item.moduleName===moduleName);if(!module)return;dtcDetailTitle.innerHTML=`<h2>${escapeHtml(module.moduleName)}</h2><p>${escapeHtml(module.fullName)}</p><p>DTC count: <strong>${module.dtcCount}</strong> · ${escapeHtml(dtcStateLabel(module))}</p>`;if(module.dtcs.length){dtcDetailRecords.innerHTML=module.dtcs.map(record=>`<article class="dtc-record"><h3>${escapeHtml(record.code)}</h3><p>${escapeHtml(record.description||'Description unavailable')}</p><dl><dt>Status</dt><dd>${escapeHtml(record.status||'Unknown')}</dd><dt>Raw</dt><dd>${escapeHtml(record.raw||'--')}</dd></dl></article>`).join('')+(module.truncated?'<div class="dtc-empty">Additional DTC records were reported but are not shown.</div>':'')}else{dtcDetailRecords.innerHTML=`<div class="dtc-empty">${escapeHtml(module.message||dtcStateLabel(module))}</div>`}dtcOverview.hidden=true;dtcDetail.hidden=false}
+    function closeModuleDtcDetails(){dtcDetail.hidden=true;dtcOverview.hidden=false}
+    function updateDtcEngineWarning(rpm){const running=typeof rpm==='number'&&rpm>0;dtcEngineWarning.textContent=running?'ENGINE RUNNING — full module access may be limited':'Full scan recommended with engine OFF';dtcEngineWarning.classList.toggle('running',running)}
+    document.getElementById('dtcBack').addEventListener('click',closeModuleDtcDetails);
+    window.GreatScanDtc={DtcModuleState,startFullDtcScan,pollDtc,openModuleDtcDetails};
+    async function poll(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw 0;const d=await response.json();derive(d);outputs.forEach(el=>show(el,d[el.dataset.key]));updateSteeringGraphic(d.steeringAngle);updateDimming(d.cornerLampDim);updateDtcEngineWarning(d.rpm);const c2=can2Label(d);can2ref.textContent=c2;can2ref.className=d.can2DiagnosticLive?'online':'';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent=c2;el.className='can2-copy '+(d.can2DiagnosticLive?'online':'')});link.textContent=(d.can1Traffic||d.can2Traffic)?'CAN LIVE':'NO CAN DATA';link.className=(d.can1Traffic||d.can2Traffic)?'link online':'link';bus.textContent='CAN1 '+(d.can1Traffic?'LIVE':'IDLE')+' | CAN2 '+c2}catch(error){link.textContent='WIFI OFFLINE';link.className='link';can2ref.textContent='--';can2ref.className='';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent='--';el.className='can2-copy'})}}
+    document.querySelectorAll('#tabs button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('#tabs button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.page').forEach(page=>page.classList.toggle('active',page.id===button.dataset.page));if(button.dataset.page==='dtc')pollDtc()}));
     document.querySelectorAll('.trip-switch button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.trip-switch button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.trip-pane').forEach(pane=>pane.classList.toggle('active',pane.id===button.dataset.trip))}));
     const reset=document.getElementById('resetTrip');let resetTimer=null;function cancelReset(){if(resetTimer)clearTimeout(resetTimer);resetTimer=null;reset.classList.remove('holding')}function startReset(event){event.preventDefault();cancelReset();reset.classList.add('holding');resetTimer=setTimeout(async()=>{resetTimer=null;try{const response=await fetch('/api/trip/reset',{method:'POST'});if(!response.ok)throw 0;reset.textContent='TRIP A RESET';poll()}catch(error){reset.textContent='RESET FAILED'}reset.classList.remove('holding');setTimeout(()=>reset.textContent='HOLD TO RESET TRIP A',1500)},1200)}reset.addEventListener('pointerdown',startReset);['pointerup','pointercancel','pointerleave'].forEach(name=>reset.addEventListener(name,cancelReset));
-    poll();setInterval(poll,500);
+    renderDtcOverview();poll();pollDtc();setInterval(poll,500);setInterval(()=>{if(dtcScan.phase==='scanning')pollDtc()},650);
   </script>
 </body>
 </html>
 )HTML";
 }
 
-bool WebDashboard::begin(const StatusProvider statusProvider, const ActionHandler resetTripAHandler)
+bool WebDashboard::begin(
+    const StatusProvider statusProvider,
+    const ActionHandler resetTripAHandler,
+    const StatusProvider dtcStatusProvider,
+    const ActionHandler startDtcScanHandler)
 {
-    if (!statusProvider || !resetTripAHandler)
+    if (!statusProvider || !resetTripAHandler || !dtcStatusProvider || !startDtcScanHandler)
     {
         return false;
     }
     statusProvider_ = statusProvider;
     resetTripAHandler_ = resetTripAHandler;
+    dtcStatusProvider_ = dtcStatusProvider;
+    startDtcScanHandler_ = startDtcScanHandler;
 
     WiFi.mode(WIFI_AP);
     const IPAddress address(ProjectConfig::kApIpA, ProjectConfig::kApIpB, ProjectConfig::kApIpC, ProjectConfig::kApIpD);
@@ -235,6 +312,16 @@ bool WebDashboard::begin(const StatusProvider statusProvider, const ActionHandle
             server_.send(204, "text/plain", "");
         else
             server_.send(500, "text/plain", "Trip reset failed");
+    });
+    server_.on("/api/dtc/status", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
+        server_.send(200, "application/json", dtcStatusProvider_());
+    });
+    server_.on("/api/dtc/scan", HTTP_POST, [this]() {
+        if (startDtcScanHandler_())
+            server_.send(202, "application/json", "{\"accepted\":true}");
+        else
+            server_.send(409, "application/json", "{\"accepted\":false,\"message\":\"A DTC scan is already running\"}");
     });
     server_.onNotFound([this]() { server_.send(404, "text/plain", "Not found"); });
     server_.begin();

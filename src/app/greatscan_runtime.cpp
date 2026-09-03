@@ -9,6 +9,7 @@
 #include <project_config.h>
 
 #include "../core/decoders.h"
+#include "../core/dtc.h"
 #include "../core/functional_discovery.h"
 #include "../core/isotp.h"
 #include "../core/protocol_types.h"
@@ -24,6 +25,7 @@ enum class RequestKind : uint8_t
     TesterPresent,
     Mode01,
     ReadDid,
+    ReadDtc,
 };
 
 struct BusState
@@ -86,6 +88,49 @@ struct PendingRequest
     bool responsePending = false;
 };
 
+enum class DtcScanPhase : uint8_t
+{
+    NotScanned,
+    Scanning,
+    Complete,
+};
+
+enum class DtcModuleState : uint8_t
+{
+    NotScanned,
+    Scanning,
+    NoDtcs,
+    DtcsPresent,
+    NoResponse,
+    Error,
+};
+
+enum class DtcModuleError : uint8_t
+{
+    None,
+    NegativeResponse,
+    MalformedResponse,
+    TransmitFailed,
+    AccessTimeout,
+    ResponsePendingTimeout,
+};
+
+struct DtcModuleResult
+{
+    DtcModuleState state = DtcModuleState::NotScanned;
+    DtcModuleError error = DtcModuleError::None;
+    uint8_t negativeResponseCode = 0;
+    DtcReport report{};
+};
+
+struct DtcScanState
+{
+    DtcScanPhase phase = DtcScanPhase::NotScanned;
+    size_t currentIndex = 0;
+    size_t completed = 0;
+    uint32_t currentStartedMs = 0;
+};
+
 constexpr size_t busIndex(const CanBus bus)
 {
     return bus == CanBus::Can1 ? 0U : 1U;
@@ -114,7 +159,7 @@ PollItem pollItems[] = {
     {RequestKind::Mode01, FordRoutes::Pcm, 0x21, 10000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x2C, 2000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x2D, 2500, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x2F, 5000, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x2F, 1000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x31, 10000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x33, 5000, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x42, 3000, -1},
@@ -142,6 +187,7 @@ PollItem pollItems[] = {
     {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E12, 500, -1},
     {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E18, 250, -1},
     {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E1B, 500, -1},
+    {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E1C, 1500, -1},
     {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E1D, 2500, -1},
     {RequestKind::ReadDid, FordRoutes::Tcm, 0x1E23, 500, -1},
     {RequestKind::ReadDid, FordRoutes::Tcm, 0xF40C, 5000, -1},
@@ -151,6 +197,8 @@ PollItem pollItems[] = {
     {RequestKind::ReadDid, FordRoutes::Gwm, 0x0202, 5000, static_cast<int8_t>(kGwmSessionIndex)},
     {RequestKind::ReadDid, FordRoutes::Ipc, 0x0202, 5000, static_cast<int8_t>(kIpcSessionIndex)},
     {RequestKind::ReadDid, FordRoutes::Ipc, 0x404C, 5000, static_cast<int8_t>(kIpcSessionIndex)},
+    {RequestKind::ReadDid, FordRoutes::Ipc, 0x61A5, 1000, static_cast<int8_t>(kIpcSessionIndex)},
+    {RequestKind::ReadDid, FordRoutes::Pscm, 0x3302, 250, -1},
     {RequestKind::ReadDid, FordRoutes::Bdycm, 0x4028, 3000, static_cast<int8_t>(kBdycmSessionIndex)},
     {RequestKind::ReadDid, FordRoutes::Bdycm, 0x4029, 4000, static_cast<int8_t>(kBdycmSessionIndex)},
     {RequestKind::ReadDid, FordRoutes::Bdycm, 0x402A, 1500, static_cast<int8_t>(kBdycmSessionIndex)},
@@ -171,6 +219,8 @@ uint32_t lastTripSaveMs = 0;
 size_t nextPollCursor[2] = {};
 bool tripPreferencesReady = false;
 bool lastTripEngineRunning = false;
+DtcModuleResult dtcResults[FordPx2Profile::ModuleCount];
+DtcScanState dtcScan;
 
 constexpr uint32_t kStoredTripMagic = 0x47535441U;
 
@@ -215,6 +265,85 @@ enum class BdycmWakePhase : uint8_t
 BdycmWakePhase bdycmWakePhase = BdycmWakePhase::Start;
 uint32_t bdycmWakeDeadlineMs = 0;
 bool bdycmAccessReady = false;
+
+bool dtcScanActive()
+{
+    return dtcScan.phase == DtcScanPhase::Scanning && dtcScan.currentIndex < FordPx2Profile::ModuleCount;
+}
+
+int8_t dtcSessionIndex(const ConfirmedModuleAccess& module)
+{
+    if (module.session == DiagnosticSessionRequirement::None)
+    {
+        return -1;
+    }
+    if (module.route.requestId == FordRoutes::Gwm.requestId)
+    {
+        return static_cast<int8_t>(kGwmSessionIndex);
+    }
+    if (module.route.requestId == FordRoutes::Ipc.requestId)
+    {
+        return static_cast<int8_t>(kIpcSessionIndex);
+    }
+    if (module.route.requestId == FordRoutes::Bdycm.requestId)
+    {
+        return static_cast<int8_t>(kBdycmSessionIndex);
+    }
+    return -2;
+}
+
+void finishCurrentDtcModule(
+    const DtcModuleState state,
+    const DtcModuleError error,
+    const uint8_t negativeResponseCode,
+    const uint32_t nowMs)
+{
+    if (!dtcScanActive())
+    {
+        return;
+    }
+
+    DtcModuleResult& result = dtcResults[dtcScan.currentIndex];
+    result.state = state;
+    result.error = error;
+    result.negativeResponseCode = negativeResponseCode;
+    const ConfirmedModuleAccess& module = FordPx2Profile::Modules[dtcScan.currentIndex];
+    Serial.printf("[DTC READ] %s complete state=%u count=%u\n",
+                  module.route.name,
+                  static_cast<unsigned int>(state),
+                  static_cast<unsigned int>(result.report.reportedCount));
+
+    ++dtcScan.currentIndex;
+    dtcScan.completed = dtcScan.currentIndex;
+    if (dtcScan.currentIndex >= FordPx2Profile::ModuleCount)
+    {
+        dtcScan.phase = DtcScanPhase::Complete;
+        Serial.println("[DTC READ] fixed 14-module PX2 scan complete");
+        return;
+    }
+
+    dtcResults[dtcScan.currentIndex].state = DtcModuleState::Scanning;
+    dtcScan.currentStartedMs = nowMs;
+}
+
+bool startDtcScanFromDashboard()
+{
+    if (dtcScanActive())
+    {
+        return false;
+    }
+
+    for (size_t index = 0; index < FordPx2Profile::ModuleCount; ++index)
+    {
+        dtcResults[index] = {};
+    }
+    dtcScan = {};
+    dtcScan.phase = DtcScanPhase::Scanning;
+    dtcScan.currentStartedMs = millis();
+    dtcResults[0].state = DtcModuleState::Scanning;
+    Serial.println("[DTC READ] starting read-only PX2 scan: UDS 19 02 8F");
+    return true;
+}
 
 bool sendRaw(const CanBus bus, const uint32_t canId, const uint8_t* data, const size_t length)
 {
@@ -358,6 +487,28 @@ bool sendPollItem(PollItem& item, const uint32_t nowMs)
     return beginPending(item.kind, item.route, item.code, item.requiredSession, frame, sizeof(frame), nowMs);
 }
 
+bool sendReadDtc(const ConfirmedModuleAccess& module, const uint32_t nowMs)
+{
+    const uint8_t frame[8] = {
+        0x03,
+        DtcProtocol::kReadService,
+        DtcProtocol::kReportByStatusMask,
+        DtcProtocol::kConfirmedStatusMask,
+        0,
+        0,
+        0,
+        0,
+    };
+    return beginPending(
+        RequestKind::ReadDtc,
+        module.route,
+        DtcProtocol::kReportByStatusMask,
+        dtcSessionIndex(module),
+        frame,
+        sizeof(frame),
+        nowMs);
+}
+
 void sendFlowControl(const PendingRequest& request)
 {
     const uint8_t flowControl[8] = {0x30, 0x00, 0x00, 0, 0, 0, 0, 0};
@@ -389,6 +540,8 @@ uint8_t requestService(const RequestKind kind)
         return 0x01;
     case RequestKind::ReadDid:
         return 0x22;
+    case RequestKind::ReadDtc:
+        return DtcProtocol::kReadService;
     case RequestKind::None:
         return 0x00;
     }
@@ -434,6 +587,10 @@ bool can2RouteDiscovered(const ModuleRoute& route)
     if (route.requestId == FordRoutes::Ipc.requestId)
     {
         return can2IpcPresent;
+    }
+    if (route.requestId == FordRoutes::Pscm.requestId)
+    {
+        return true;
     }
     return false;
 }
@@ -514,6 +671,15 @@ void finishCan2Discovery(const uint32_t nowMs)
 void tickCan2Discovery(const uint32_t nowMs)
 {
     if (!buses[1].started)
+    {
+        return;
+    }
+
+    // A scan uses only the already-confirmed access sequence. Once that
+    // sequence has completed, keep discovery retries from interrupting it.
+    if (dtcScanActive() &&
+        (can2DiscoveryPhase == Can2DiscoveryPhase::Complete ||
+         can2DiscoveryPhase == Can2DiscoveryPhase::RetryDelay))
     {
         return;
     }
@@ -658,6 +824,76 @@ void tickCan2Discovery(const uint32_t nowMs)
     }
 }
 
+bool dtcModuleAccessReady(const ConfirmedModuleAccess& module)
+{
+    if (module.route.bus == CanBus::Can2)
+    {
+        const bool discoveryPrepared = can2DiscoveryPhase == Can2DiscoveryPhase::Complete ||
+                                       can2DiscoveryPhase == Can2DiscoveryPhase::RetryDelay;
+        if (!discoveryPrepared)
+        {
+            return false;
+        }
+        if (module.route.requestId == FordRoutes::Gwm.requestId && !can2GwmPresent)
+        {
+            return false;
+        }
+        if (module.route.requestId == FordRoutes::Ipc.requestId && !can2IpcPresent)
+        {
+            return false;
+        }
+    }
+
+    if (module.route.requestId == FordRoutes::Bdycm.requestId && !bdycmAccessReady)
+    {
+        return false;
+    }
+
+    const int8_t sessionIndex = dtcSessionIndex(module);
+    if (module.session == DiagnosticSessionRequirement::None)
+    {
+        return true;
+    }
+    return sessionIndex >= 0 && sessions[sessionIndex].active;
+}
+
+void tickDtcScan(const uint32_t nowMs)
+{
+    if (!dtcScanActive())
+    {
+        return;
+    }
+
+    const ConfirmedModuleAccess& module = FordPx2Profile::Modules[dtcScan.currentIndex];
+    const size_t index = busIndex(module.route.bus);
+    if (!buses[index].started)
+    {
+        finishCurrentDtcModule(DtcModuleState::NoResponse, DtcModuleError::AccessTimeout, 0, nowMs);
+        return;
+    }
+
+    const bool can2DiscoveryPrepared = module.route.bus != CanBus::Can2 ||
+                                       can2DiscoveryPhase == Can2DiscoveryPhase::Complete ||
+                                       can2DiscoveryPhase == Can2DiscoveryPhase::RetryDelay;
+    if (can2DiscoveryPrepared)
+    {
+        const bool missingConfirmedTarget =
+            (module.route.requestId == FordRoutes::Gwm.requestId && !can2GwmPresent) ||
+            (module.route.requestId == FordRoutes::Ipc.requestId && !can2IpcPresent);
+        if (missingConfirmedTarget)
+        {
+            finishCurrentDtcModule(DtcModuleState::NoResponse, DtcModuleError::AccessTimeout, 0, nowMs);
+            return;
+        }
+    }
+
+    if (!pending[index].active && !dtcModuleAccessReady(module) &&
+        static_cast<uint32_t>(nowMs - dtcScan.currentStartedMs) >= ProjectConfig::kDtcModuleAccessTimeoutMs)
+    {
+        finishCurrentDtcModule(DtcModuleState::NoResponse, DtcModuleError::AccessTimeout, 0, nowMs);
+    }
+}
+
 void handleCompletedPayload(const CanBus bus, const uint8_t* payload, const size_t length, const uint32_t nowMs)
 {
     PendingRequest& request = pending[busIndex(bus)];
@@ -683,6 +919,14 @@ void handleCompletedPayload(const CanBus bus, const uint8_t* payload, const size
                 Serial.printf("[UDS] %s response-pending limit reached for service 0x%02X\n",
                               request.route.name,
                               rejectedService);
+                if (request.kind == RequestKind::ReadDtc)
+                {
+                    finishCurrentDtcModule(
+                        DtcModuleState::Error,
+                        DtcModuleError::ResponsePendingTimeout,
+                        0,
+                        nowMs);
+                }
                 clearPending(bus);
                 return;
             }
@@ -695,6 +939,10 @@ void handleCompletedPayload(const CanBus bus, const uint8_t* payload, const size
         if (request.sessionIndex >= 0 && (nrc == 0x7E || nrc == 0x7F))
         {
             sessions[request.sessionIndex].active = false;
+        }
+        if (request.kind == RequestKind::ReadDtc)
+        {
+            finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::NegativeResponse, nrc, nowMs);
         }
         clearPending(bus);
         return;
@@ -749,6 +997,23 @@ void handleCompletedPayload(const CanBus bus, const uint8_t* payload, const size
                 }
             }
             decodeFordDid(request.route.responseId, did, &payload[3], length - 3, nowMs, liveData);
+        }
+    }
+    else if (request.kind == RequestKind::ReadDtc)
+    {
+        matched = true;
+        DtcModuleResult& result = dtcResults[dtcScan.currentIndex];
+        const DtcParseResult parseResult = parseDtcReport(payload, length, result.report);
+        if (parseResult == DtcParseResult::Complete)
+        {
+            const DtcModuleState state = result.report.reportedCount == 0
+                                             ? DtcModuleState::NoDtcs
+                                             : DtcModuleState::DtcsPresent;
+            finishCurrentDtcModule(state, DtcModuleError::None, 0, nowMs);
+        }
+        else
+        {
+            finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::MalformedResponse, 0, nowMs);
         }
     }
 
@@ -869,6 +1134,10 @@ void handleCanFrame(const CanBus bus, const uint32_t canId, const uint8_t* data,
     else if (result == IsoTpReassembler::Result::Error)
     {
         Serial.printf("[ISOTP] Reassembly error from %s\n", request.route.name);
+        if (request.kind == RequestKind::ReadDtc)
+        {
+            finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::MalformedResponse, 0, nowMs);
+        }
         clearPending(bus);
     }
 }
@@ -935,6 +1204,14 @@ void expireRequests(const uint32_t nowMs)
         {
             sessions[request.sessionIndex].active = false;
         }
+        if (request.kind == RequestKind::ReadDtc)
+        {
+            finishCurrentDtcModule(
+                DtcModuleState::NoResponse,
+                request.responsePending ? DtcModuleError::ResponsePendingTimeout : DtcModuleError::None,
+                0,
+                nowMs);
+        }
         clearPending(index == 0 ? CanBus::Can1 : CanBus::Can2);
     }
 }
@@ -981,6 +1258,31 @@ void scheduleBus(const CanBus bus, const uint32_t nowMs)
         static_cast<uint32_t>(nowMs - buses[index].lastTxMs) < ProjectConfig::kMinimumTxGapMs)
     {
         return;
+    }
+
+    if (dtcScanActive())
+    {
+        const ConfirmedModuleAccess& module = FordPx2Profile::Modules[dtcScan.currentIndex];
+        if (module.route.bus == bus)
+        {
+            if (!dtcModuleAccessReady(module))
+            {
+                scheduleSessionWork(bus, nowMs);
+                return;
+            }
+            if (!sendReadDtc(module, nowMs))
+            {
+                finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::TransmitFailed, 0, nowMs);
+            }
+            else
+            {
+                Serial.printf("[DTC READ] %s %03lX->%03lX request 19 02 8F\n",
+                              module.route.name,
+                              static_cast<unsigned long>(module.route.requestId),
+                              static_cast<unsigned long>(module.route.responseId));
+            }
+            return;
+        }
     }
 
     if (scheduleSessionWork(bus, nowMs))
@@ -1333,6 +1635,7 @@ String statusJson()
     json += ","; appendMetricJson(json, "commandedGear", liveData.tcmCommandedGear, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "shiftInput", liveData.tcmShiftInputRaw, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "outputShaft", liveData.tcmOutputShaftRpm, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
+    json += ","; appendMetricJson(json, "tcmAtf", liveData.tcmAtfC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "tcmTempSensorVoltage", liveData.tcmTemperatureSensorVoltageV, nowMs, ProjectConfig::kSlowMetricStaleMs, 3);
     json += ","; appendMetricJson(json, "rangeSelector", liveData.tcmRangeSelectorRaw, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "tcmRpm", liveData.tcmRpm, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
@@ -1343,9 +1646,134 @@ String statusJson()
     json += ","; appendMetricJson(json, "batteryCurrent", liveData.batteryCurrentA, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "batteryTemp", liveData.batteryTempC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "odometer", liveData.odometerKm, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "steeringAngle", liveData.steeringWheelAngleDeg, nowMs, ProjectConfig::kLiveMetricStaleMs, 1);
+    json += ","; appendMetricJson(json, "cornerLampDim", liveData.cornerLampDashDimActive, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
     appendTripJson(json, "drive", tripComputer.currentDrive());
     appendTripJson(json, "tripA", tripComputer.tripA());
     json += "}";
+    return json;
+}
+
+const char* dtcScanPhaseName()
+{
+    switch (dtcScan.phase)
+    {
+    case DtcScanPhase::Scanning:
+        return "scanning";
+    case DtcScanPhase::Complete:
+        return "complete";
+    case DtcScanPhase::NotScanned:
+        return "notScanned";
+    }
+    return "notScanned";
+}
+
+const char* dtcModuleStateName(const DtcModuleState state)
+{
+    switch (state)
+    {
+    case DtcModuleState::Scanning:
+        return "scanning";
+    case DtcModuleState::NoDtcs:
+        return "noDtcs";
+    case DtcModuleState::DtcsPresent:
+        return "dtcsPresent";
+    case DtcModuleState::NoResponse:
+        return "noResponse";
+    case DtcModuleState::Error:
+        return "error";
+    case DtcModuleState::NotScanned:
+        return "notScanned";
+    }
+    return "notScanned";
+}
+
+String dtcModuleMessage(const DtcModuleResult& result)
+{
+    switch (result.error)
+    {
+    case DtcModuleError::NegativeResponse:
+        return "Module rejected the read request (NRC 0x" + String(result.negativeResponseCode, HEX) + ")";
+    case DtcModuleError::MalformedResponse:
+        return "The DTC response was malformed";
+    case DtcModuleError::TransmitFailed:
+        return "The DTC read request could not be transmitted";
+    case DtcModuleError::AccessTimeout:
+        return "Confirmed module access was not available";
+    case DtcModuleError::ResponsePendingTimeout:
+        return "The module response-pending limit was reached";
+    case DtcModuleError::None:
+        break;
+    }
+    if (result.state == DtcModuleState::NoResponse)
+    {
+        return "No response received";
+    }
+    if (result.state == DtcModuleState::NoDtcs)
+    {
+        return "No DTCs reported";
+    }
+    return "";
+}
+
+String dtcStatusJson()
+{
+    String json;
+    json.reserve(12000);
+    json = "{\"phase\":\"";
+    json += dtcScanPhaseName();
+    json += "\",\"completed\":" + String(static_cast<unsigned int>(dtcScan.completed));
+    json += ",\"total\":" + String(static_cast<unsigned int>(FordPx2Profile::ModuleCount));
+    json += ",\"moduleIndex\":" + String(dtcScanActive() ? static_cast<unsigned int>(dtcScan.currentIndex + 1U) : 0U);
+    json += ",\"currentModule\":\"";
+    if (dtcScanActive())
+    {
+        json += FordPx2Profile::Modules[dtcScan.currentIndex].route.name;
+    }
+    json += "\",\"message\":\"\",\"modules\":[";
+
+    for (size_t moduleIndex = 0; moduleIndex < FordPx2Profile::ModuleCount; ++moduleIndex)
+    {
+        if (moduleIndex != 0)
+        {
+            json += ',';
+        }
+        const ConfirmedModuleAccess& module = FordPx2Profile::Modules[moduleIndex];
+        const DtcModuleResult& result = dtcResults[moduleIndex];
+        json += "{\"moduleName\":\"";
+        json += module.route.name;
+        json += "\",\"fullName\":\"";
+        json += module.fullName;
+        json += "\",\"state\":\"";
+        json += dtcModuleStateName(result.state);
+        json += "\",\"dtcCount\":" + String(static_cast<unsigned int>(result.report.reportedCount));
+        json += ",\"truncated\":" + String(result.report.truncated ? "true" : "false");
+        json += ",\"message\":\"";
+        json += dtcModuleMessage(result);
+        json += "\",\"dtcs\":[";
+
+        for (size_t recordIndex = 0; recordIndex < result.report.storedCount; ++recordIndex)
+        {
+            if (recordIndex != 0)
+            {
+                json += ',';
+            }
+            const DtcRecord& record = result.report.records[recordIndex];
+            char code[9] = {};
+            char raw[12] = {};
+            formatDtcCode(record, code, sizeof(code));
+            formatDtcRaw(record, raw, sizeof(raw));
+            json += "{\"code\":\"";
+            json += code;
+            json += "\",\"description\":\"Description unavailable\",\"status\":\"";
+            json += dtcStatusLabel(record.status);
+            json += "\",\"raw\":\"";
+            json += raw;
+            json += "\"}";
+        }
+        json += "]}";
+    }
+    json += "]}";
     return json;
 }
 }
@@ -1362,7 +1790,7 @@ void setupGreatScan()
     Serial.println("[BOOT] BdyCM 726->72E remains on CAN1 after proven C104 wake/session 01");
     Serial.println("[BOOT] Confirmed PID/DID gauges only; raw test DIDs removed");
     Serial.println("[BOOT] Trip computer: This Drive + persistent Trip A, 80 L tank");
-    Serial.println("[BOOT] Read-only live data; DTC clearing is not present");
+    Serial.println("[BOOT] Read-only DTC scan: fixed PX2 profile, UDS 19 02 8F; clearing is not present");
 
     beginTripComputer(millis());
 
@@ -1370,7 +1798,7 @@ void setupGreatScan()
     Serial.printf("[CAN2] %s at 500 kbit/s\n", startCan2() ? "started" : "FAILED");
     beginCan2Discovery(millis());
 
-    if (dashboard.begin(statusJson, resetTripAFromDashboard))
+    if (dashboard.begin(statusJson, resetTripAFromDashboard, dtcStatusJson, startDtcScanFromDashboard))
     {
         Serial.printf("[WEB] SSID %s\n", ProjectConfig::kApSsid);
         Serial.println("[WEB] Open http://192.168.8.1/");
@@ -1389,6 +1817,7 @@ void loopGreatScan()
     expireRequests(nowMs);
     tickBdycmWake(nowMs);
     tickCan2Discovery(nowMs);
+    tickDtcScan(nowMs);
     scheduleBus(CanBus::Can1, nowMs);
     scheduleBus(CanBus::Can2, nowMs);
     tickTripComputer(nowMs);

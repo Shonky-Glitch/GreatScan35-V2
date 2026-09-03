@@ -9,11 +9,17 @@ public:
     using StatusProvider = String (*)();
     using ActionHandler = bool (*)();
 
-    bool begin(StatusProvider statusProvider, ActionHandler resetTripAHandler);
+    bool begin(
+        StatusProvider statusProvider,
+        ActionHandler resetTripAHandler,
+        StatusProvider dtcStatusProvider,
+        ActionHandler startDtcScanHandler);
     void tick();
 
 private:
     WebServer server_{80};
     StatusProvider statusProvider_ = nullptr;
     ActionHandler resetTripAHandler_ = nullptr;
+    StatusProvider dtcStatusProvider_ = nullptr;
+    ActionHandler startDtcScanHandler_ = nullptr;
 };
