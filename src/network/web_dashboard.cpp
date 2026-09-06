@@ -1,5 +1,7 @@
 #include "web_dashboard.h"
 
+#include "web_app_assets.h"
+
 #include <WiFi.h>
 
 #include <project_config.h>
@@ -13,15 +15,23 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#101820">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GreatScan 3.5">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <title>GreatScan 3.5 V2</title>
   <style>
     :root{color-scheme:dark;--bg:#101820;--bg-mid:#15242b;--bg-end:#263139;--chrome:rgba(16,24,32,.97);--panel:#17232d;--line:#32414c;--text:#f4f1e8;--muted:#9eabb3;--hot:#ffb000;--good:#3ddc97;--bad:#ff5a5f}
-    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(145deg,var(--bg),var(--bg-mid) 58%,var(--bg-end));color:var(--text);font-family:Arial,sans-serif;transition:background .35s ease,color .35s ease}body.dimmed{--bg:#020405;--bg-mid:#05090c;--bg-end:#080d11;--chrome:rgba(2,4,5,.98);--panel:#090f13;--line:#17232b;--text:#b8bec2;--muted:#65717a;--hot:#9d6c00;--good:#1d845c;--bad:#a8383b}
-    header{position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:17px 18px;background:var(--chrome);border-bottom:1px solid var(--line)}
-    h1{margin:0;font-size:1.25rem}.link{font-weight:800;color:var(--bad)}.link.online{color:var(--good)}
-    nav{position:sticky;top:59px;z-index:3;display:flex;gap:5px;overflow-x:auto;padding:8px 10px;background:var(--chrome);border-bottom:1px solid var(--line);scrollbar-width:none}
-    nav::-webkit-scrollbar{display:none}button{font:700 .83rem Arial,sans-serif;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:9px 12px;white-space:nowrap}button.active{color:#101820;background:var(--hot);border-color:var(--hot)}
-    main{width:min(100%,960px);margin:auto;padding:12px 12px 32px}.page{display:none}.page.active{display:block}
+    *{box-sizing:border-box}html{width:100%;max-width:100%;min-width:0;background:var(--bg);-webkit-text-size-adjust:100%}body{width:100%;max-width:100%;min-width:0;min-height:100vh;min-height:100dvh;overflow-x:hidden;margin:0;background:linear-gradient(145deg,var(--bg),var(--bg-mid) 58%,var(--bg-end));color:var(--text);font-family:Arial,sans-serif;transition:background .35s ease,color .35s ease}body.dimmed{--bg:#020405;--bg-mid:#05090c;--bg-end:#080d11;--chrome:rgba(2,4,5,.98);--panel:#090f13;--line:#17232b;--text:#b8bec2;--muted:#65717a;--hot:#9d6c00;--good:#1d845c;--bad:#a8383b}
+    header{position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:59px;padding:17px 18px;padding:calc(17px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) 17px calc(18px + env(safe-area-inset-left));background:var(--chrome);border-bottom:1px solid var(--line)}
+    h1{min-width:0;margin:0;font-size:1.25rem}.link{min-width:0;flex-shrink:1;color:var(--bad);font-weight:800;text-align:right;overflow-wrap:anywhere}.link.online{color:var(--good)}
+    nav{position:sticky;top:59px;top:calc(59px + env(safe-area-inset-top));z-index:3;display:flex;align-items:center;gap:5px;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;padding:8px 10px;padding:8px calc(10px + env(safe-area-inset-right)) 8px calc(10px + env(safe-area-inset-left));background:var(--chrome);border-bottom:1px solid var(--line);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    nav::-webkit-scrollbar{display:none}button{min-width:44px;min-height:44px;max-width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--muted);font:700 .83rem Arial,sans-serif;white-space:nowrap;touch-action:manipulation;-webkit-appearance:none}nav button{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;height:44px;margin:0;padding:0 12px;line-height:1;text-align:center;vertical-align:middle}button.active{color:#101820;background:var(--hot);border-color:var(--hot)}
+    .connection-notice{padding:10px 12px;padding:10px calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left));border-bottom:1px solid var(--bad);background:var(--panel);color:var(--text);font-weight:800;text-align:center}.connection-notice[hidden]{display:none}
+    main{width:min(100%,960px);max-width:100%;margin:auto;padding:12px 12px 32px;padding:12px calc(12px + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left))}.page{display:none}.page.active{display:block}
     .primary,.grid,.reference,.trip-grid{display:grid;gap:1px;background:var(--line);border:1px solid var(--line)}.primary{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:repeat(3,1fr)}.reference{grid-template-columns:1fr 1fr;margin-top:10px}.trip-grid{grid-template-columns:repeat(2,1fr)}
     .hero,.metric,.reference>div{min-width:0;background:var(--panel)}.hero{text-align:center;padding:20px 6px}.hero label,.metric span,.reference label,.group h2,.hint{color:var(--muted)}
     .hero output{display:block;color:var(--hot);font:800 clamp(1.7rem,8vw,2.8rem) Consolas,monospace;margin-top:6px;white-space:nowrap}.hero small,.metric small{display:block;margin-top:5px;color:#71818b;font-size:.7rem}
@@ -41,7 +51,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
     .dtc-list{display:grid;gap:1px;background:var(--line)}.dtc-module{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:14px;border:0;border-radius:0;background:var(--panel);text-align:left}.dtc-module>span:first-child{min-width:0}.dtc-module strong,.dtc-module small{display:block}.dtc-module strong{color:var(--text);font:800 1rem Consolas,monospace}.dtc-module small{overflow:hidden;margin-top:4px;color:var(--muted);font-weight:400;text-overflow:ellipsis}.dtc-module .dtc-count{color:var(--muted);font:800 .86rem Consolas,monospace}.dtc-module.ok .dtc-count{color:var(--good)}.dtc-module.warning{box-shadow:inset 4px 0 var(--hot)}.dtc-module.warning .dtc-count{color:var(--hot)}.dtc-module.failed{box-shadow:inset 4px 0 var(--bad)}.dtc-module.failed .dtc-count{color:var(--bad)}
     .dtc-back{margin-bottom:10px}.dtc-detail-title{padding:16px 14px;border:1px solid var(--line);border-top:3px solid var(--hot);background:var(--panel)}.dtc-detail-title h2{margin:0;font:800 1.35rem Consolas,monospace}.dtc-detail-title p{margin:6px 0 0;color:var(--muted)}.dtc-record{margin-top:10px;padding:14px;border:1px solid var(--line);background:var(--panel)}.dtc-record h3{margin:0;color:var(--hot);font:800 1.25rem Consolas,monospace}.dtc-record p{margin:7px 0;color:var(--muted)}.dtc-record dl{display:grid;grid-template-columns:auto 1fr;gap:7px 10px;margin:12px 0 0}.dtc-record dt{color:var(--muted)}.dtc-record dd{min-width:0;margin:0;font-family:Consolas,monospace;word-break:break-word}.dtc-empty{margin-top:10px;padding:18px 14px;border:1px solid var(--line);background:var(--panel);color:var(--muted);text-align:center}
     footer{text-align:center;color:var(--muted);padding:20px 8px}.bus{font:700 .92rem Consolas,monospace}.hint{margin-top:8px;font-size:.8rem}
-    @media(max-width:600px){.primary,.grid{grid-template-columns:repeat(2,1fr)}.hero{padding:18px 5px}.metric{padding:12px 10px}nav{top:58px}}
+    @media(max-width:600px){.primary,.grid{grid-template-columns:repeat(2,1fr)}.hero{padding:18px 5px}.metric{padding:12px 10px}nav{top:58px;top:calc(58px + env(safe-area-inset-top))}}
   </style>
 </head>
 <body>
@@ -49,6 +59,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
   <nav id="tabs">
     <button class="active" data-page="drive">DRIVE</button><button data-page="trip">TRIP</button><button data-page="engine">ENGINE</button><button data-page="dpf">FUEL/DPF</button><button data-page="trans">TRANS</button><button data-page="vehicle">VEHICLE</button><button data-page="dtc">DTC</button><button data-page="reference">REFERENCE</button>
   </nav>
+  <div id="connectionNotice" class="connection-notice" role="status" aria-live="polite" hidden>Waiting for GreatScan 3.5</div>
   <main>
     <section id="drive" class="page active">
       <div class="primary">
@@ -223,7 +234,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
     <footer><div id="bus" class="bus">CAN1 -- | CAN2 --</div><div class="hint">Values change to -- when diagnostic data becomes stale.</div></footer>
   </main>
   <script>
-    const outputs=[...document.querySelectorAll('output[data-key]')],link=document.getElementById('link'),bus=document.getElementById('bus'),can2ref=document.getElementById('can2ref'),steeringVisual=document.getElementById('steeringVisual'),frontWheelLeft=document.getElementById('frontWheelLeft'),frontWheelRight=document.getElementById('frontWheelRight'),themeColor=document.querySelector('meta[name="theme-color"]');
+    const outputs=[...document.querySelectorAll('output[data-key]')],link=document.getElementById('link'),connectionNotice=document.getElementById('connectionNotice'),bus=document.getElementById('bus'),can2ref=document.getElementById('can2ref'),steeringVisual=document.getElementById('steeringVisual'),frontWheelLeft=document.getElementById('frontWheelLeft'),frontWheelRight=document.getElementById('frontWheelRight'),themeColor=document.querySelector('meta[name="theme-color"]');
     const rangeNames={70:'P',60:'R',50:'N',46:'D',10:'S'},shiftNames={458752:'D',196608:'S',65536:'S−',131072:'S+'};
     const DtcModuleState=Object.freeze({NotScanned:'notScanned',Scanning:'scanning',NoDtcs:'noDtcs',DtcsPresent:'dtcsPresent',NoResponse:'noResponse',Error:'error'});
     const dtcStateEl=document.getElementById('dtcState'),dtcOverview=document.getElementById('dtcOverview'),dtcDetail=document.getElementById('dtcDetail'),dtcDetailTitle=document.getElementById('dtcDetailTitle'),dtcDetailRecords=document.getElementById('dtcDetailRecords'),dtcEngineWarning=document.getElementById('dtcEngineWarning');
@@ -264,7 +275,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
     function updateDtcEngineWarning(rpm){const running=typeof rpm==='number'&&rpm>0;dtcEngineWarning.textContent=running?'ENGINE RUNNING — full module access may be limited':'Full scan recommended with engine OFF';dtcEngineWarning.classList.toggle('running',running)}
     document.getElementById('dtcBack').addEventListener('click',closeModuleDtcDetails);
     window.GreatScanDtc={DtcModuleState,startFullDtcScan,pollDtc,openModuleDtcDetails};
-    async function poll(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw 0;const d=await response.json();derive(d);outputs.forEach(el=>show(el,d[el.dataset.key]));updateSteeringGraphic(d.steeringAngle);updateDimming(d.cornerLampDim);updateDtcEngineWarning(d.rpm);const c2=can2Label(d);can2ref.textContent=c2;can2ref.className=d.can2DiagnosticLive?'online':'';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent=c2;el.className='can2-copy '+(d.can2DiagnosticLive?'online':'')});link.textContent=(d.can1Traffic||d.can2Traffic)?'CAN LIVE':'NO CAN DATA';link.className=(d.can1Traffic||d.can2Traffic)?'link online':'link';bus.textContent='CAN1 '+(d.can1Traffic?'LIVE':'IDLE')+' | CAN2 '+c2}catch(error){link.textContent='WIFI OFFLINE';link.className='link';can2ref.textContent='--';can2ref.className='';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent='--';el.className='can2-copy'})}}
+    async function poll(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw 0;const d=await response.json();derive(d);outputs.forEach(el=>show(el,d[el.dataset.key]));updateSteeringGraphic(d.steeringAngle);updateDimming(d.cornerLampDim);updateDtcEngineWarning(d.rpm);const c2=can2Label(d);can2ref.textContent=c2;can2ref.className=d.can2DiagnosticLive?'online':'';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent=c2;el.className='can2-copy '+(d.can2DiagnosticLive?'online':'')});connectionNotice.hidden=true;link.textContent=(d.can1Traffic||d.can2Traffic)?'CAN LIVE':'NO CAN DATA';link.className=(d.can1Traffic||d.can2Traffic)?'link online':'link';bus.textContent='CAN1 '+(d.can1Traffic?'LIVE':'IDLE')+' | CAN2 '+c2}catch(error){connectionNotice.hidden=false;link.textContent='WAITING';link.className='link';can2ref.textContent='--';can2ref.className='';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent='--';el.className='can2-copy'})}}
     document.querySelectorAll('#tabs button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('#tabs button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.page').forEach(page=>page.classList.toggle('active',page.id===button.dataset.page));if(button.dataset.page==='dtc')pollDtc()}));
     document.querySelectorAll('.trip-switch button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.trip-switch button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.trip-pane').forEach(pane=>pane.classList.toggle('active',pane.id===button.dataset.trip))}));
     const reset=document.getElementById('resetTrip');let resetTimer=null;function cancelReset(){if(resetTimer)clearTimeout(resetTimer);resetTimer=null;reset.classList.remove('holding')}function startReset(event){event.preventDefault();cancelReset();reset.classList.add('holding');resetTimer=setTimeout(async()=>{resetTimer=null;try{const response=await fetch('/api/trip/reset',{method:'POST'});if(!response.ok)throw 0;reset.textContent='TRIP A RESET';poll()}catch(error){reset.textContent='RESET FAILED'}reset.classList.remove('holding');setTimeout(()=>reset.textContent='HOLD TO RESET TRIP A',1500)},1200)}reset.addEventListener('pointerdown',startReset);['pointerup','pointercancel','pointerleave'].forEach(name=>reset.addEventListener(name,cancelReset));
@@ -302,22 +313,43 @@ bool WebDashboard::begin(
         return false;
     }
 
-    server_.on("/", HTTP_GET, [this]() { server_.send_P(200, "text/html", DASHBOARD_HTML); });
+    server_.on("/", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "no-cache");
+        server_.send_P(200, "text/html; charset=utf-8", DASHBOARD_HTML);
+    });
+    server_.on("/manifest.json", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "public, max-age=3600");
+        server_.send_P(200, "application/manifest+json", WEB_APP_MANIFEST);
+    });
+    server_.on("/apple-touch-icon.png", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "public, max-age=86400");
+        server_.send_P(200, "image/png", reinterpret_cast<const char *>(APPLE_TOUCH_ICON), sizeof(APPLE_TOUCH_ICON));
+    });
+    server_.on("/icon-192.png", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "public, max-age=86400");
+        server_.send_P(200, "image/png", reinterpret_cast<const char *>(WEB_APP_ICON_192), sizeof(WEB_APP_ICON_192));
+    });
+    server_.on("/icon-512.png", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "public, max-age=86400");
+        server_.send_P(200, "image/png", reinterpret_cast<const char *>(WEB_APP_ICON_512), sizeof(WEB_APP_ICON_512));
+    });
     server_.on("/api/status", HTTP_GET, [this]() {
-        server_.sendHeader("Cache-Control", "no-store");
+        server_.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
         server_.send(200, "application/json", statusProvider_());
     });
     server_.on("/api/trip/reset", HTTP_POST, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
         if (resetTripAHandler_())
             server_.send(204, "text/plain", "");
         else
             server_.send(500, "text/plain", "Trip reset failed");
     });
     server_.on("/api/dtc/status", HTTP_GET, [this]() {
-        server_.sendHeader("Cache-Control", "no-store");
+        server_.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
         server_.send(200, "application/json", dtcStatusProvider_());
     });
     server_.on("/api/dtc/scan", HTTP_POST, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
         if (startDtcScanHandler_())
             server_.send(202, "application/json", "{\"accepted\":true}");
         else

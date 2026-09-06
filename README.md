@@ -24,6 +24,8 @@ Ford Ranger PX2/PX3 live-data and read-only diagnostic firmware for the Autospor
 - Tabbed phone sections contain Trip, Engine, Fuel/DPF, Transmission, Vehicle, and confirmed duplicate/reference signals.
 - The trip computer provides an automatically reset This Drive record and a persistent, manually reset Trip A. Both include distance, time, fuel used, average economy, average moving speed, estimated range, and peak boost/EGT/coolant/rail pressure. Trip A is checkpointed to NVS once per minute while running and when the engine stops.
 - Phone dashboard at `http://192.168.8.1/`.
+- iPhone/iPad Home Screen support with a standalone manifest, safe-area layout, and a dedicated touch icon. In Safari, open `http://192.168.8.1/`, tap **Share**, then **Add to Home Screen**.
+- Live status and DTC responses are explicitly marked `no-store`. If the ESP becomes temporarily unreachable while the dashboard is open, it shows `Waiting for GreatScan 3.5` and resumes automatically through the existing polling loop.
 - Measurements expire instead of remaining falsely live after CAN traffic stops.
 
 ## Intentionally excluded
