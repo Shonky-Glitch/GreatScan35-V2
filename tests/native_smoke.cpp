@@ -6,6 +6,7 @@
 
 #include "decoders.h"
 #include "dtc.h"
+#include "dtc_baseline.h"
 #include "functional_discovery.h"
 #include "isotp.h"
 #include "trip_computer.h"
@@ -78,6 +79,58 @@ int main()
 
     const uint8_t malformedDtcResponse[] = {0x59, 0x02, 0xCA, 0xC2};
     assert(parseDtcReport(malformedDtcResponse, sizeof(malformedDtcResponse), dtcReport) == DtcParseResult::Malformed);
+    assert(dtcReport.rawLength == sizeof(malformedDtcResponse));
+    assert(std::memcmp(dtcReport.rawResponse, malformedDtcResponse, sizeof(malformedDtcResponse)) == 0);
+
+    uint8_t fullDtcResponse[255] = {0x59, 0x02, 0xFF};
+    for (size_t i = 3; i < sizeof(fullDtcResponse); ++i) fullDtcResponse[i] = static_cast<uint8_t>(i);
+    assert(parseDtcReport(fullDtcResponse, sizeof(fullDtcResponse), dtcReport) == DtcParseResult::Complete);
+    assert(dtcReport.storedCount == 63 && dtcReport.reportedCount == 63 && !dtcReport.truncated);
+    assert(dtcReport.records[62].status == 254);
+    assert(std::memcmp(dtcReport.rawResponse, fullDtcResponse, sizeof(fullDtcResponse)) == 0);
+    uint8_t oversizedDtcResponse[259] = {0x59, 0x02, 0xFF};
+    assert(parseDtcReport(oversizedDtcResponse, sizeof(oversizedDtcResponse), dtcReport) == DtcParseResult::Malformed);
+    assert(dtcReport.truncated && dtcReport.rawLength == 256);
+    char statusText[256];
+    assert(formatDtcStatus(0x0A, 0xCA, statusText, sizeof(statusText)));
+    assert(std::strcmp(statusText, "0x0A / testFailedThisOperationCycle / confirmedDTC") == 0);
+    assert(formatDtcStatus(0x04, 0xCA, statusText, sizeof(statusText)));
+    assert(std::strcmp(statusText, "0x04") == 0); // Unsupported bit: do not guess.
+    assert(formatDtcStatus(0xFF, 0xFF, statusText, sizeof(statusText)));
+    assert(std::strstr(statusText, "warningIndicatorRequested"));
+    assert(formatDtcStatus(0, 0xFF, statusText, sizeof(statusText)));
+    assert(std::strcmp(statusText, "0x00") == 0);
+
+    StoredDtcBaseline baseline;
+    for (size_t i = 0; i < FordPx2Profile::ModuleCount; ++i)
+    {
+        auto& module = baseline.modules[i];
+        const auto& confirmed = FordPx2Profile::Modules[i];
+        std::strcpy(module.shortName, confirmed.route.name);
+        std::strcpy(module.fullName, confirmed.fullName);
+        module.bus = static_cast<uint8_t>(confirmed.route.bus);
+        module.requestId = confirmed.route.requestId;
+        module.responseId = confirmed.route.responseId;
+        module.rawLength = sizeof(fullDtcResponse);
+        module.dtcCount = 63;
+        std::memcpy(module.raw, fullDtcResponse, sizeof(fullDtcResponse));
+    }
+    baseline.checksum = dtcBaselineChecksum(baseline);
+    assert(validDtcBaseline(baseline));
+    baseline.modules[13].raw[4] ^= 1;
+    assert(!validDtcBaseline(baseline)); // Corruption must not appear as a good scan.
+    baseline.modules[13].raw[4] ^= 1;
+    baseline.modules[13].rawLength = 0;
+    baseline.checksum = dtcBaselineChecksum(baseline);
+    assert(!validDtcBaseline(baseline)); // A missing module cannot become a baseline.
+    baseline.modules[13].rawLength = 255;
+    baseline.modules[13].requestId ^= 1;
+    baseline.checksum = dtcBaselineChecksum(baseline);
+    assert(!validDtcBaseline(baseline)); // Reject an incompatible route map.
+    baseline.modules[13].requestId ^= 1;
+    baseline.modules[13].dtcCount = 0;
+    baseline.checksum = dtcBaselineChecksum(baseline);
+    assert(!validDtcBaseline(baseline)); // Counts must agree with preserved payloads.
 
     LiveData data;
     const uint8_t rpm[] = {0x1F, 0x40};

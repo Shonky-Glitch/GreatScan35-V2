@@ -201,8 +201,9 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
         <div id="dtcEngineWarning" class="dtc-warning">Full scan recommended with engine OFF</div>
         <div id="dtcState" class="group" aria-live="polite"></div>
         <div class="group"><h2>Saved scans</h2><div class="dtc-panel">
-          <p>Scan history storage is planned for a later phase.</p>
-          <button class="dtc-placeholder" disabled>SAVED SCANS · COMING LATER</button>
+          <p id="dtcSavedMessage" aria-live="polite" style="overflow-wrap:anywhere">Latest successful full scan is kept across restarts.</p>
+          <button id="viewSavedDtc" class="dtc-action">SAVED SCANS &middot; LATEST SUCCESSFUL</button>
+          <button id="viewLiveDtc" class="dtc-back" hidden>BACK TO CURRENT SCAN</button>
         </div></div>
       </div>
       <div id="dtcDetail" hidden>
@@ -238,6 +239,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
     const rangeNames={70:'P',60:'R',50:'N',46:'D',10:'S'},shiftNames={458752:'D',196608:'S',65536:'S−',131072:'S+'};
     const DtcModuleState=Object.freeze({NotScanned:'notScanned',Scanning:'scanning',NoDtcs:'noDtcs',DtcsPresent:'dtcsPresent',NoResponse:'noResponse',Error:'error'});
     const dtcStateEl=document.getElementById('dtcState'),dtcOverview=document.getElementById('dtcOverview'),dtcDetail=document.getElementById('dtcDetail'),dtcDetailTitle=document.getElementById('dtcDetailTitle'),dtcDetailRecords=document.getElementById('dtcDetailRecords'),dtcEngineWarning=document.getElementById('dtcEngineWarning');
+    let viewingSavedDtc=false,savedDtcRequest=0;
     let dtcModules=[],dtcScan={phase:'notScanned',completed:0,total:14,moduleIndex:0,currentModule:'',message:''},dtcPollBusy=false;
     function duration(value){if(value===null||value===undefined)return'--';const seconds=Math.max(0,Math.round(value)),h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`}
     function gear(value){return Number.isFinite(value)&&value>=1&&value<=10?String(Math.round(value)):'--'}
@@ -259,7 +261,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
       if(dtcScan.phase==='complete'){
         const totalDtcs=dtcModules.reduce((sum,module)=>sum+module.dtcCount,0),responded=dtcModules.filter(module=>module.state!==DtcModuleState.NoResponse&&module.state!==DtcModuleState.Error).length;
         const rows=dtcModules.map(module=>`<button class="dtc-module ${dtcStateClass(module.state)}" data-dtc-module="${escapeHtml(module.moduleName)}"><span><strong>${escapeHtml(module.moduleName)}</strong><small>${escapeHtml(module.fullName)}</small></span><span class="dtc-count">${escapeHtml(dtcStateLabel(module))}</span></button>`).join('');
-        dtcStateEl.innerHTML=`<h2>Scan complete</h2><div class="dtc-summary"><span><strong>${responded}/${dtcScan.total}</strong> responded</span><span><strong>${totalDtcs}</strong> DTC</span></div><div class="dtc-list">${rows}</div><div class="dtc-panel"><span class="dtc-tag">READ ONLY · CLEARING DISABLED</span><button id="startDtcScan" class="dtc-action">RESCAN</button></div>`;
+        dtcStateEl.innerHTML=`<h2>${viewingSavedDtc?'Latest saved scan':'Scan complete'}</h2><div class="dtc-summary"><span><strong>${responded}/${dtcScan.total}</strong> responded</span><span><strong>${totalDtcs}</strong> DTC</span></div><div class="dtc-list">${rows}</div><div class="dtc-panel"><span class="dtc-tag">READ ONLY · CLEARING DISABLED</span><p>${escapeHtml(dtcScan.message||'')}</p><p>Ford PX2 &middot; Engine ${escapeHtml(dtcScan.engineState||'unknown')} &middot; RPM ${dtcScan.rpm??'unavailable'} &middot; Odometer ${dtcScan.odometerKm??'unavailable'}</p>${viewingSavedDtc?'':'<button id="startDtcScan" class="dtc-action">RESCAN</button>'}</div>`;
       }else if(dtcScan.phase==='error'){
         dtcStateEl.innerHTML=`<h2>DTC scan error</h2><div class="dtc-panel"><p>${escapeHtml(dtcScan.message||'The scan could not be started.')}</p><button id="startDtcScan" class="dtc-action">TRY AGAIN</button></div>`;
       }else{
@@ -268,9 +270,43 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
       const startButton=document.getElementById('startDtcScan');if(startButton)startButton.addEventListener('click',startFullDtcScan);
       document.querySelectorAll('[data-dtc-module]').forEach(button=>button.addEventListener('click',()=>openModuleDtcDetails(button.dataset.dtcModule)));
     }
-    async function pollDtc(){if(dtcPollBusy)return;dtcPollBusy=true;try{const response=await fetch('/api/dtc/status',{cache:'no-store'});if(!response.ok)throw 0;const data=await response.json();dtcModules=Array.isArray(data.modules)?data.modules:[];dtcScan={...dtcScan,...data,message:data.message||''};renderDtcOverview()}catch(error){if(dtcScan.phase!=='scanning'){dtcScan={...dtcScan,phase:'error',message:'The DTC backend is unavailable.'};renderDtcOverview()}else{dtcScan={...dtcScan,message:'Waiting for the DTC backend…'};renderDtcOverview()}}finally{dtcPollBusy=false}}
-    async function startFullDtcScan(){dtcScan={...dtcScan,phase:'scanning',completed:0,moduleIndex:1,currentModule:'Preparing…',message:'Starting read-only scan…'};renderDtcOverview();try{const response=await fetch('/api/dtc/scan',{method:'POST'});if(!response.ok&&response.status!==409)throw 0;await pollDtc()}catch(error){dtcScan={...dtcScan,phase:'error',message:'The read-only scan could not be started.'};renderDtcOverview()}}
-    function openModuleDtcDetails(moduleName){const module=dtcModules.find(item=>item.moduleName===moduleName);if(!module)return;dtcDetailTitle.innerHTML=`<h2>${escapeHtml(module.moduleName)}</h2><p>${escapeHtml(module.fullName)}</p><p>DTC count: <strong>${module.dtcCount}</strong> · ${escapeHtml(dtcStateLabel(module))}</p>`;if(module.dtcs.length){dtcDetailRecords.innerHTML=module.dtcs.map(record=>`<article class="dtc-record"><h3>${escapeHtml(record.code)}</h3><p>${escapeHtml(record.description||'Description unavailable')}</p><dl><dt>Status</dt><dd>${escapeHtml(record.status||'Unknown')}</dd><dt>Raw</dt><dd>${escapeHtml(record.raw||'--')}</dd></dl></article>`).join('')+(module.truncated?'<div class="dtc-empty">Additional DTC records were reported but are not shown.</div>':'')}else{dtcDetailRecords.innerHTML=`<div class="dtc-empty">${escapeHtml(module.message||dtcStateLabel(module))}</div>`}dtcOverview.hidden=true;dtcDetail.hidden=false}
+    async function pollDtc(){if(dtcPollBusy||viewingSavedDtc)return;dtcPollBusy=true;try{const response=await fetch('/api/dtc/status',{cache:'no-store'});if(!response.ok)throw 0;const data=await response.json();if(viewingSavedDtc)return;dtcModules=Array.isArray(data.modules)?data.modules:[];dtcScan={...dtcScan,...data,message:data.message||''};renderDtcOverview()}catch(error){if(viewingSavedDtc)return;if(dtcScan.phase!=='scanning'){dtcScan={...dtcScan,phase:'error',message:'The DTC backend is unavailable.'};renderDtcOverview()}else{dtcScan={...dtcScan,message:'Waiting for the DTC backend…'};renderDtcOverview()}}finally{dtcPollBusy=false}}
+    async function startFullDtcScan(){if(viewingSavedDtc)return;closeModuleDtcDetails();dtcScan={...dtcScan,phase:'scanning',completed:0,moduleIndex:1,currentModule:'Preparing…',message:'Starting read-only scan…'};renderDtcOverview();try{const response=await fetch('/api/dtc/scan',{method:'POST'});if(!response.ok&&response.status!==409)throw 0;await pollDtc()}catch(error){dtcScan={...dtcScan,phase:'error',message:'The read-only scan could not be started.'};renderDtcOverview()}}
+    document.getElementById('viewSavedDtc').addEventListener('click',async()=>{
+      const message=document.getElementById('dtcSavedMessage');
+      const request=++savedDtcRequest;
+      viewingSavedDtc=true;document.getElementById('viewLiveDtc').hidden=false;
+      message.textContent='Loading saved scan...';
+      try{
+        const response=await fetch('/api/dtc/saved/latest',{cache:'no-store'});
+        if(!response.ok)throw Error('Saved scan could not be loaded');
+        const data=await response.json();
+        if(request!==savedDtcRequest)return;
+        if(data.available===false)throw Error(data.message);
+        dtcModules=data.modules;dtcScan=data;closeModuleDtcDetails();renderDtcOverview();
+        message.textContent='Saved '+(data.epochSeconds?new Date(data.epochSeconds*1000).toLocaleString():'with date/time unavailable')+' | Scan '+data.sessionId;
+      }catch(error){if(request!==savedDtcRequest)return;message.textContent=error.message;viewingSavedDtc=false;document.getElementById('viewLiveDtc').hidden=true;pollDtc()}
+    });
+    document.getElementById('viewLiveDtc').addEventListener('click',()=>{
+      ++savedDtcRequest;viewingSavedDtc=false;closeModuleDtcDetails();document.getElementById('viewLiveDtc').hidden=true;
+      document.getElementById('dtcSavedMessage').textContent='Latest successful full scan is kept across restarts.';pollDtc();
+    });
+    function dtcStatusText(record,mask){
+      const raw='0x'+Number(record.statusByte).toString(16).toUpperCase().padStart(2,'0');
+      if(record.statusByte & (~mask & 255))return raw;
+      const flags=['testFailed','testFailedThisOperationCycle','pendingDTC','confirmedDTC','testNotCompletedSinceLastClear','testFailedSinceLastClear','testNotCompletedThisOperationCycle','warningIndicatorRequested'];
+      return [raw,...flags.filter((_,bit)=>record.statusByte & (1<<bit))].join(' / ');
+    }
+    function openModuleDtcDetails(moduleName){
+      const module=dtcModules.find(item=>item.moduleName===moduleName);if(!module)return;
+      const hex=value=>'0x'+Number(value).toString(16).toUpperCase().padStart(2,'0');
+      dtcDetailTitle.innerHTML=`<h2>${escapeHtml(module.moduleName)}</h2><p>${escapeHtml(module.fullName)}</p><p>${escapeHtml(dtcStateLabel(module))}</p><p>CAN${module.bus} &middot; ${escapeHtml(module.requestId)} &rarr; ${escapeHtml(module.responseId)}</p><p style="overflow-wrap:anywhere">Scan: ${escapeHtml(dtcScan.sessionId||'--')}</p><p>${dtcScan.epochSeconds?escapeHtml(new Date((dtcScan.epochSeconds+((module.completedMs-dtcScan.startedMs)>>>0)/1000)*1000).toISOString()):'Date/time unavailable'} &middot; uptime ${module.completedMs} ms</p>`;
+      dtcDetailRecords.innerHTML=(module.dtcs||[]).map(record=>`<article class="dtc-record"><h3>${escapeHtml(record.code)}</h3><p>Description unavailable</p><dl><dt>Status</dt><dd>${escapeHtml(dtcStatusText(record,module.availabilityMask))}</dd><dt>Raw</dt><dd>${escapeHtml(record.raw)}</dd><dt>Status mask</dt><dd>${hex(module.availabilityMask)}</dd></dl></article>`).join('');
+      if(!module.dtcs?.length)dtcDetailRecords.innerHTML=`<div class="dtc-empty">${escapeHtml(module.message||dtcStateLabel(module))}</div>`;
+      if(module.truncated)dtcDetailRecords.innerHTML+='<div class="dtc-empty">Incomplete DTC record data. This scan cannot replace the baseline.</div>';
+      dtcDetailRecords.innerHTML+=`<article class="dtc-record"><h3>Raw ECU response</h3><p style="overflow-wrap:anywhere">${escapeHtml(module.rawResponse||'No payload received')}</p><p>Read status mask: ${hex(module.requestStatusMask)}</p><p>Clearing disabled: a confirmed PX2 clear request is required.</p></article>`;
+      dtcOverview.hidden=true;dtcDetail.hidden=false;
+    }
     function closeModuleDtcDetails(){dtcDetail.hidden=true;dtcOverview.hidden=false}
     function updateDtcEngineWarning(rpm){const running=typeof rpm==='number'&&rpm>0;dtcEngineWarning.textContent=running?'ENGINE RUNNING — full module access may be limited':'Full scan recommended with engine OFF';dtcEngineWarning.classList.toggle('running',running)}
     document.getElementById('dtcBack').addEventListener('click',closeModuleDtcDetails);
@@ -290,9 +326,10 @@ bool WebDashboard::begin(
     const StatusProvider statusProvider,
     const ActionHandler resetTripAHandler,
     const StatusProvider dtcStatusProvider,
-    const ActionHandler startDtcScanHandler)
+    const ActionHandler startDtcScanHandler,
+    const StatusProvider savedDtcProvider)
 {
-    if (!statusProvider || !resetTripAHandler || !dtcStatusProvider || !startDtcScanHandler)
+    if (!statusProvider || !resetTripAHandler || !dtcStatusProvider || !startDtcScanHandler || !savedDtcProvider)
     {
         return false;
     }
@@ -300,6 +337,7 @@ bool WebDashboard::begin(
     resetTripAHandler_ = resetTripAHandler;
     dtcStatusProvider_ = dtcStatusProvider;
     startDtcScanHandler_ = startDtcScanHandler;
+    savedDtcProvider_ = savedDtcProvider;
 
     WiFi.mode(WIFI_AP);
     const IPAddress address(ProjectConfig::kApIpA, ProjectConfig::kApIpB, ProjectConfig::kApIpC, ProjectConfig::kApIpD);
@@ -343,6 +381,10 @@ bool WebDashboard::begin(
             server_.send(204, "text/plain", "");
         else
             server_.send(500, "text/plain", "Trip reset failed");
+    });
+    server_.on("/api/dtc/saved/latest", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
+        server_.send(200, "application/json", savedDtcProvider_());
     });
     server_.on("/api/dtc/status", HTTP_GET, [this]() {
         server_.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");

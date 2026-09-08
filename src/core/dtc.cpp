@@ -1,6 +1,7 @@
 #include "dtc.h"
 
 #include <cstdio>
+#include <cstring>
 
 namespace
 {
@@ -13,6 +14,16 @@ char hexDigit(const uint8_t value)
 DtcParseResult parseDtcReport(const uint8_t* payload, const size_t length, DtcReport& report)
 {
     report = {};
+    if (payload)
+    {
+        report.rawLength = length < DtcProtocol::kMaxRawResponse ? length : DtcProtocol::kMaxRawResponse;
+        std::memcpy(report.rawResponse, payload, report.rawLength);
+    }
+    if (length > DtcProtocol::kMaxRawResponse)
+    {
+        report.truncated = true;
+        return DtcParseResult::Malformed;
+    }
     if (!payload || length < 3)
     {
         return DtcParseResult::Malformed;
@@ -97,4 +108,23 @@ const char* dtcStatusLabel(const uint8_t status)
         return "Pending";
     }
     return "Unknown";
+}
+
+bool formatDtcStatus(const uint8_t status, const uint8_t mask, char* output, const size_t size)
+{
+    if (!output || size < 5) return false;
+    std::snprintf(output, size, "0x%02X", status);
+    // Unsupported set bits cannot be interpreted confidently.
+    if (status & static_cast<uint8_t>(~mask)) return true;
+    constexpr const char* flags[] = {"testFailed", "testFailedThisOperationCycle",
+        "pendingDTC", "confirmedDTC", "testNotCompletedSinceLastClear",
+        "testFailedSinceLastClear", "testNotCompletedThisOperationCycle", "warningIndicatorRequested"};
+    for (unsigned int bit = 0; bit < 8; ++bit)
+    {
+        if (!(status & (1U << bit))) continue;
+        const size_t used = std::strlen(output);
+        if (used + std::strlen(flags[bit]) + 3 >= size) return false;
+        std::snprintf(output + used, size - used, " / %s", flags[bit]);
+    }
+    return true;
 }

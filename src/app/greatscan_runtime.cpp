@@ -2,6 +2,10 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <ctime>
+#include <memory>
+#include <new>
+#include <esp_system.h>
 #include <SPI.h>
 #include <driver/twai.h>
 #include <mcp2515.h>
@@ -10,6 +14,7 @@
 
 #include "../core/decoders.h"
 #include "../core/dtc.h"
+#include "../core/dtc_baseline.h"
 #include "../core/functional_discovery.h"
 #include "../core/isotp.h"
 #include "../core/protocol_types.h"
@@ -121,6 +126,7 @@ struct DtcModuleResult
     DtcModuleError error = DtcModuleError::None;
     uint8_t negativeResponseCode = 0;
     DtcReport report{};
+    uint32_t completedMs = 0;
 };
 
 struct DtcScanState
@@ -221,6 +227,11 @@ bool tripPreferencesReady = false;
 bool lastTripEngineRunning = false;
 DtcModuleResult dtcResults[FordPx2Profile::ModuleCount];
 DtcScanState dtcScan;
+DtcScanContext dtcContext;
+const char* dtcSaveMessage = "No completed scan to save";
+bool dtcSavePending = false;
+void saveDtcBaseline();
+static_assert(IsoTpReassembler::kCapacity == DtcProtocol::kMaxRawResponse, "DTC storage must cover transport capacity");
 
 constexpr uint32_t kStoredTripMagic = 0x47535441U;
 
@@ -304,6 +315,7 @@ void finishCurrentDtcModule(
     }
 
     DtcModuleResult& result = dtcResults[dtcScan.currentIndex];
+    result.completedMs = nowMs;
     result.state = state;
     result.error = error;
     result.negativeResponseCode = negativeResponseCode;
@@ -318,6 +330,7 @@ void finishCurrentDtcModule(
     if (dtcScan.currentIndex >= FordPx2Profile::ModuleCount)
     {
         dtcScan.phase = DtcScanPhase::Complete;
+        dtcSavePending = true;
         Serial.println("[DTC READ] fixed 14-module PX2 scan complete");
         return;
     }
@@ -337,6 +350,25 @@ bool startDtcScanFromDashboard()
     {
         dtcResults[index] = {};
     }
+    dtcContext = {};
+    dtcContext.startedMs = millis();
+    std::snprintf(dtcContext.sessionId, sizeof(dtcContext.sessionId), "%08lx%08lx%08lx%08lx",
+        static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()),
+        static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
+    const time_t wallTime = time(nullptr);
+    dtcContext.epochSeconds = wallTime >= 1577836800 ? wallTime : 0;
+    dtcContext.rpmAvailable = metricFresh(liveData.rpm, millis(), ProjectConfig::kLiveMetricStaleMs);
+    dtcContext.rpm = liveData.rpm.value;
+    dtcContext.odometerAvailable = metricFresh(liveData.odometerKm, millis(), ProjectConfig::kSlowMetricStaleMs);
+    dtcContext.odometerKm = liveData.odometerKm.value;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        dtcContext.canStarted[i] = buses[i].started;
+        dtcContext.canLastRxMs[i] = buses[i].lastRxMs;
+        dtcContext.canTxErrors[i] = buses[i].txErrors;
+        dtcContext.canTimeouts[i] = buses[i].timeouts;
+    }
+    dtcSaveMessage = "Scan in progress; previous baseline retained";
     dtcScan = {};
     dtcScan.phase = DtcScanPhase::Scanning;
     dtcScan.currentStartedMs = millis();
@@ -911,6 +943,12 @@ void handleCompletedPayload(const CanBus bus, const uint8_t* payload, const size
         {
             Serial.printf("[UDS] %s ignored unmatched NRC for service 0x%02X\n", request.route.name, rejectedService);
             return;
+        }
+        if (request.kind == RequestKind::ReadDtc && dtcScanActive())
+        {
+            auto& report = dtcResults[dtcScan.currentIndex].report;
+            report.rawLength = length < DtcProtocol::kMaxRawResponse ? length : DtcProtocol::kMaxRawResponse;
+            std::memcpy(report.rawResponse, payload, report.rawLength);
         }
         if (nrc == 0x78)
         {
@@ -1716,21 +1754,46 @@ String dtcModuleMessage(const DtcModuleResult& result)
     return "";
 }
 
-String dtcStatusJson()
+String dtcScanJson(const StoredDtcBaseline* saved)
 {
+    const DtcScanContext& context = saved ? saved->context : dtcContext;
     String json;
-    json.reserve(12000);
+    size_t reserveBytes = 4096;
+    for (size_t i = 0; i < FordPx2Profile::ModuleCount; ++i)
+    {
+        const size_t count = saved ? saved->modules[i].dtcCount : dtcResults[i].report.storedCount;
+        const size_t rawLength = saved ? saved->modules[i].rawLength : dtcResults[i].report.rawLength;
+        reserveBytes += 512 + count * 80 + rawLength * 3;
+    }
+    if (!json.reserve(reserveBytes))
+        return "{\"phase\":\"error\",\"available\":false,\"message\":\"Insufficient memory to display scan\"}";
     json = "{\"phase\":\"";
-    json += dtcScanPhaseName();
-    json += "\",\"completed\":" + String(static_cast<unsigned int>(dtcScan.completed));
+    json += saved ? "complete" : dtcScanPhaseName();
+    json += "\",\"completed\":" + String(static_cast<unsigned int>(saved ? FordPx2Profile::ModuleCount : dtcScan.completed));
     json += ",\"total\":" + String(static_cast<unsigned int>(FordPx2Profile::ModuleCount));
-    json += ",\"moduleIndex\":" + String(dtcScanActive() ? static_cast<unsigned int>(dtcScan.currentIndex + 1U) : 0U);
+    json += ",\"moduleIndex\":" + String((!saved && dtcScanActive()) ? static_cast<unsigned int>(dtcScan.currentIndex + 1U) : 0U);
     json += ",\"currentModule\":\"";
-    if (dtcScanActive())
+    if ((!saved && dtcScanActive()))
     {
         json += FordPx2Profile::Modules[dtcScan.currentIndex].route.name;
     }
-    json += "\",\"message\":\"\",\"modules\":[";
+    json += "\",\"message\":\"" + String(saved ? "Latest successful scan (saved)" : dtcSaveMessage) + "\"";
+    json += ",\"vehicleProfile\":\"Ford PX2\",\"sessionId\":\"" + String(context.sessionId) + "\"";
+    json += ",\"startedMs\":" + String(context.startedMs);
+    json += ",\"epochSeconds\":" + (context.epochSeconds ? String(static_cast<unsigned long>(context.epochSeconds)) : String("null"));
+    json += ",\"engineState\":\"" + String(!context.rpmAvailable ? "unknown" : context.rpm > 0 ? "running" : "stopped") + "\"";
+    json += ",\"rpm\":" + (context.rpmAvailable ? String(context.rpm, 0) : String("null"));
+    json += ",\"odometerKm\":" + (context.odometerAvailable ? String(context.odometerKm, 1) : String("null"));
+    json += ",\"busStates\":[";
+    for (size_t i = 0; i < 2; ++i)
+    {
+        if (i) json += ',';
+        json += "{\"bus\":" + String(i + 1) + ",\"started\":" + String(context.canStarted[i] ? "true" : "false");
+        json += ",\"lastRxMs\":" + String(context.canLastRxMs[i]);
+        json += ",\"txErrors\":" + String(context.canTxErrors[i]);
+        json += ",\"timeouts\":" + String(context.canTimeouts[i]) + "}";
+    }
+    json += "],\"modules\":[";
 
     for (size_t moduleIndex = 0; moduleIndex < FordPx2Profile::ModuleCount; ++moduleIndex)
     {
@@ -1739,17 +1802,39 @@ String dtcStatusJson()
             json += ',';
         }
         const ConfirmedModuleAccess& module = FordPx2Profile::Modules[moduleIndex];
-        const DtcModuleResult& result = dtcResults[moduleIndex];
+        DtcModuleResult restored;
+        if (saved)
+        {
+            const auto& stored = saved->modules[moduleIndex];
+            parseDtcReport(stored.raw, stored.rawLength, restored.report);
+            restored.state = stored.dtcCount ? DtcModuleState::DtcsPresent : DtcModuleState::NoDtcs;
+            restored.completedMs = stored.completedMs;
+        }
+        const DtcModuleResult& result = saved ? restored : dtcResults[moduleIndex];
         json += "{\"moduleName\":\"";
-        json += module.route.name;
+        json += saved ? saved->modules[moduleIndex].shortName : module.route.name;
         json += "\",\"fullName\":\"";
-        json += module.fullName;
+        json += saved ? saved->modules[moduleIndex].fullName : module.fullName;
         json += "\",\"state\":\"";
         json += dtcModuleStateName(result.state);
         json += "\",\"dtcCount\":" + String(static_cast<unsigned int>(result.report.reportedCount));
         json += ",\"truncated\":" + String(result.report.truncated ? "true" : "false");
         json += ",\"message\":\"";
         json += dtcModuleMessage(result);
+        json += "\",\"bus\":" + String(static_cast<unsigned int>(module.route.bus) + 1);
+        json += ",\"requestId\":\"0x" + String(module.route.requestId, HEX) + "\"";
+        json += ",\"responseId\":\"0x" + String(module.route.responseId, HEX) + "\"";
+        json += ",\"completedMs\":" + String(result.completedMs);
+        json += ",\"availabilityMask\":" + String(result.report.availabilityMask);
+        json += ",\"requestStatusMask\":" + String(DtcProtocol::kConfirmedStatusMask);
+        json += ",\"rawResponse\":\"";
+        for (size_t i = 0; i < result.report.rawLength; ++i)
+        {
+            char byte[4];
+            std::snprintf(byte, sizeof(byte), "%02X", result.report.rawResponse[i]);
+            if (i) json += ' ';
+            json += byte;
+        }
         json += "\",\"dtcs\":[";
 
         for (size_t recordIndex = 0; recordIndex < result.report.storedCount; ++recordIndex)
@@ -1765,17 +1850,115 @@ String dtcStatusJson()
             formatDtcRaw(record, raw, sizeof(raw));
             json += "{\"code\":\"";
             json += code;
-            json += "\",\"description\":\"Description unavailable\",\"status\":\"";
-            json += dtcStatusLabel(record.status);
+            json += "\",\"status\":\"";
+            char status[5] = {};
+            std::snprintf(status, sizeof(status), "0x%02X", record.status);
+            json += status;
             json += "\",\"raw\":\"";
             json += raw;
-            json += "\"}";
+            json += "\",\"statusByte\":" + String(record.status) + "}";
         }
         json += "]}";
+    }
+    json += "],\"respondingModules\":[";
+    bool separator = false;
+    for (size_t i = 0; i < FordPx2Profile::ModuleCount; ++i)
+    {
+        const auto state = dtcResults[i].state;
+        if (!saved && state != DtcModuleState::NoDtcs && state != DtcModuleState::DtcsPresent &&
+            dtcResults[i].report.rawLength == 0) continue;
+        if (separator) json += ',';
+        separator = true;
+        json += "\"" + String(FordPx2Profile::Modules[i].route.name) + "\"";
+    }
+    json += "],\"nonRespondingModules\":[";
+    separator = false;
+    if (!saved) for (size_t i = 0; i < FordPx2Profile::ModuleCount; ++i)
+    {
+        if (dtcResults[i].state != DtcModuleState::NoResponse &&
+            !(dtcResults[i].state == DtcModuleState::Error && dtcResults[i].report.rawLength == 0)) continue;
+        if (separator) json += ',';
+        separator = true;
+        json += "\"" + String(FordPx2Profile::Modules[i].route.name) + "\"";
     }
     json += "]}";
     return json;
 }
+
+String dtcStatusJson()
+{
+    return dtcScanJson(nullptr);
+}
+
+bool loadDtcBaseline(Preferences& storage, StoredDtcBaseline& scan)
+{
+    return storage.getBytesLength("latest") == sizeof(scan) &&
+        storage.getBytes("latest", &scan, sizeof(scan)) == sizeof(scan) && validDtcBaseline(scan);
+}
+
+String savedDtcJson()
+{
+    std::unique_ptr<StoredDtcBaseline> scan(new (std::nothrow) StoredDtcBaseline{});
+    if (!scan) return "{\"available\":false,\"message\":\"Insufficient memory to load baseline\"}";
+    Preferences storage;
+    if (!storage.begin("greatscan-dtc", true))
+        return "{\"available\":false,\"message\":\"No saved baseline available\"}";
+    const bool valid = loadDtcBaseline(storage, *scan);
+    storage.end();
+    if (!valid) return "{\"available\":false,\"message\":\"No valid saved baseline available\"}";
+    return dtcScanJson(scan.get());
+}
+
+void saveDtcBaseline()
+{
+    dtcSavePending = false;
+    if (dtcScan.phase != DtcScanPhase::Complete || dtcScan.completed != FordPx2Profile::ModuleCount)
+    {
+        dtcSaveMessage = "Incomplete scan; previous good baseline retained";
+        return;
+    }
+    for (const auto& result : dtcResults)
+    {
+        if ((result.state != DtcModuleState::NoDtcs && result.state != DtcModuleState::DtcsPresent) ||
+            result.report.truncated || result.report.storedCount != result.report.reportedCount)
+        {
+            dtcSaveMessage = "Incomplete scan; previous good baseline retained";
+            return;
+        }
+    }
+    std::unique_ptr<StoredDtcBaseline> scan(new (std::nothrow) StoredDtcBaseline{});
+    if (!scan) { dtcSaveMessage = "Save failed: insufficient memory"; return; }
+    scan->context = dtcContext;
+    scan->completedMs = millis();
+    for (size_t i = 0; i < FordPx2Profile::ModuleCount; ++i)
+    {
+        auto& stored = scan->modules[i];
+        const auto& result = dtcResults[i];
+        const auto& module = FordPx2Profile::Modules[i];
+        std::snprintf(stored.shortName, sizeof(stored.shortName), "%s", module.route.name);
+        std::snprintf(stored.fullName, sizeof(stored.fullName), "%s", module.fullName);
+        stored.bus = static_cast<uint8_t>(module.route.bus);
+        stored.requestId = module.route.requestId;
+        stored.responseId = module.route.responseId;
+        stored.completedMs = result.completedMs;
+        stored.dtcCount = result.report.reportedCount;
+        stored.rawLength = result.report.rawLength;
+        std::memcpy(stored.raw, result.report.rawResponse, stored.rawLength);
+    }
+    scan->checksum = dtcBaselineChecksum(*scan);
+    if (!validDtcBaseline(*scan)) { dtcSaveMessage = "Invalid scan; previous baseline retained"; return; }
+    Preferences storage;
+    if (!storage.begin("greatscan-dtc", false)) { dtcSaveMessage = "Baseline storage unavailable"; return; }
+    // A single NVS blob replacement is committed by Preferences. Never remove the
+    // previous key first, and never format/erase NVS on storage failure.
+    const uint32_t expectedChecksum = scan->checksum;
+    const bool written = storage.putBytes("latest", scan.get(), sizeof(*scan)) == sizeof(*scan);
+    const bool verified = written && loadDtcBaseline(storage, *scan) && scan->checksum == expectedChecksum;
+    storage.end();
+    dtcSaveMessage = verified ? "Latest successful scan saved" : "Baseline save failed; check storage";
+    Serial.printf("[DTC BASELINE] %s (%u bytes)\n", dtcSaveMessage, static_cast<unsigned int>(sizeof(*scan)));
+}
+
 }
 
 void setupGreatScan()
@@ -1798,7 +1981,7 @@ void setupGreatScan()
     Serial.printf("[CAN2] %s at 500 kbit/s\n", startCan2() ? "started" : "FAILED");
     beginCan2Discovery(millis());
 
-    if (dashboard.begin(statusJson, resetTripAFromDashboard, dtcStatusJson, startDtcScanFromDashboard))
+    if (dashboard.begin(statusJson, resetTripAFromDashboard, dtcStatusJson, startDtcScanFromDashboard, savedDtcJson))
     {
         Serial.printf("[WEB] SSID %s\n", ProjectConfig::kApSsid);
         Serial.println("[WEB] Open http://192.168.8.1/");
@@ -1821,6 +2004,7 @@ void loopGreatScan()
     scheduleBus(CanBus::Can1, nowMs);
     scheduleBus(CanBus::Can2, nowMs);
     tickTripComputer(nowMs);
+    if (dtcSavePending) saveDtcBaseline();
     dashboard.tick();
 
     delay(2);

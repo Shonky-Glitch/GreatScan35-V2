@@ -13,7 +13,8 @@ public:
         StatusProvider statusProvider,
         ActionHandler resetTripAHandler,
         StatusProvider dtcStatusProvider,
-        ActionHandler startDtcScanHandler);
+        ActionHandler startDtcScanHandler,
+        StatusProvider savedDtcProvider);
     void tick();
 
 private:
@@ -22,4 +23,5 @@ private:
     ActionHandler resetTripAHandler_ = nullptr;
     StatusProvider dtcStatusProvider_ = nullptr;
     ActionHandler startDtcScanHandler_ = nullptr;
+    StatusProvider savedDtcProvider_ = nullptr;
 };

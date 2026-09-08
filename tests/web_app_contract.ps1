@@ -61,7 +61,7 @@ foreach ($page in @('drive', 'trip', 'engine', 'dpf', 'trans', 'vehicle', 'dtc',
 Assert-True (
     $dashboard.Contains("fetch('/api/status',{cache:'no-store'})") -and
     $dashboard.Contains("fetch('/api/dtc/status',{cache:'no-store'})")) 'Live GET requests are not explicitly no-store.'
-Assert-True (([regex]::Matches($dashboard, 'server_\.sendHeader\("Cache-Control", "no-store')).Count -eq 4) 'Every live API response must be no-store.'
+Assert-True (([regex]::Matches($dashboard, 'server_\.sendHeader\("Cache-Control", "no-store')).Count -eq 5) 'Every live API response must be no-store.'
 Assert-True (-not $dashboard.Contains('serviceWorker')) 'A service worker was unexpectedly introduced.'
 
 function Get-IconDimensions([string]$Name)
