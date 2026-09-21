@@ -36,12 +36,30 @@ assert.match(elements.get('dtcDetailTitle').innerHTML,/0x726/);
 assert.match(elements.get('dtcDetailRecords').innerHTML,/confirmedDTC/);
 assert.match(elements.get('dtcDetailRecords').innerHTML,/Description unavailable/);
 assert.match(elements.get('dtcDetailRecords').innerHTML,/59 02 CA C2 53 87 0A/);
+module.dtcs.push({code:'P0218:49',description:'Transmission <Fluid> "Overtemperature"',
+  descriptionSource:'FORD_REFERENCE',statusByte:8,raw:'02 18 49 08'});
+const secondModule={...module,moduleName:'PCM',requestId:'0x7e0',responseId:'0x7e8',
+  dtcs:[{...module.dtcs[1],statusByte:4,raw:'02 18 49 04'}]};
+scan.modules.push(secondModule);
+evaluate("openModuleDtcDetails('BdyCM')");
+assert.match(elements.get('dtcDetailRecords').innerHTML,/P0218:49/);
+assert.match(elements.get('dtcDetailRecords').innerHTML,/Transmission &lt;Fluid&gt;/);
+assert.match(elements.get('dtcDetailRecords').innerHTML,/FORD_REFERENCE/);
+assert.match(elements.get('dtcDetailRecords').innerHTML,/U0253:87/); // Miss remains visible beside hit.
+assert.match(elements.get('dtcDetailRecords').innerHTML,/02 18 49 08/);
+evaluate("openModuleDtcDetails('PCM')");
+assert.match(elements.get('dtcDetailRecords').innerHTML,/02 18 49 04/);
+assert.doesNotMatch(elements.get('dtcDetailRecords').innerHTML,/02 18 49 08/);
+assert.match(elements.get('dtcDetailTitle').innerHTML,/0x7e0/);
 assert.equal(evaluate('dtcStatusText({statusByte:4},0xCA)'),'0x04');
 assert.match(evaluate('dtcStatusText({statusByte:4},0xFF)'),/pendingDTC/);
 assert.equal(evaluate("dtcStateLabel({state:'noResponse',dtcCount:0})"),'NO RESPONSE');
 assert.equal(evaluate("dtcStateLabel({state:'error',dtcCount:0})"),'ERROR');
 await elements.get('viewSavedDtc').handlers.click();
 assert.equal(evaluate('dtcScan.sessionId'),'saved');
+evaluate("openModuleDtcDetails('BdyCM')");
+assert.match(elements.get('dtcDetailRecords').innerHTML,/FORD_REFERENCE/);
+assert.match(elements.get('dtcDetailRecords').innerHTML,/P0218:49/);
 assert.match(elements.get('dtcState').innerHTML,/Latest saved scan/);
 assert.doesNotMatch(elements.get('dtcState').innerHTML,/id="startDtcScan"/);
 const count=requests.length;

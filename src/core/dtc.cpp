@@ -1,15 +1,8 @@
 #include "dtc.h"
+#include "dtc_decoder.h"
 
 #include <cstdio>
 #include <cstring>
-
-namespace
-{
-char hexDigit(const uint8_t value)
-{
-    return value < 10 ? static_cast<char>('0' + value) : static_cast<char>('A' + value - 10);
-}
-}
 
 DtcParseResult parseDtcReport(const uint8_t* payload, const size_t length, DtcReport& report)
 {
@@ -63,22 +56,7 @@ DtcParseResult parseDtcReport(const uint8_t* payload, const size_t length, DtcRe
 
 bool formatDtcCode(const DtcRecord& record, char* output, const size_t outputSize)
 {
-    if (!output || outputSize < 9U)
-    {
-        return false;
-    }
-
-    constexpr char families[] = {'P', 'C', 'B', 'U'};
-    output[0] = families[(record.high >> 6) & 0x03U];
-    output[1] = hexDigit((record.high >> 4) & 0x03U);
-    output[2] = hexDigit(record.high & 0x0FU);
-    output[3] = hexDigit(record.middle >> 4);
-    output[4] = hexDigit(record.middle & 0x0FU);
-    output[5] = ':';
-    output[6] = hexDigit(record.low >> 4);
-    output[7] = hexDigit(record.low & 0x0FU);
-    output[8] = '\0';
-    return true;
+    return DtcDecoder::formatCode(record, output, outputSize);
 }
 
 bool formatDtcRaw(const DtcRecord& record, char* output, const size_t outputSize)

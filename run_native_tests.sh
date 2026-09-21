@@ -7,6 +7,8 @@ c++ -std=c++17 -Wall -Wextra -Werror \
   src/core/isotp.cpp \
   src/core/decoders.cpp \
   src/core/dtc.cpp \
+  src/core/dtc_decoder.cpp \
+  src/core/dtc_database.cpp \
   src/core/trip_computer.cpp \
   -o /tmp/greatscan35_v2_native_tests
 

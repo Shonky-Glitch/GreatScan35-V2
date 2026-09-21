@@ -14,6 +14,7 @@
 
 #include "../core/decoders.h"
 #include "../core/dtc.h"
+#include "../core/dtc_database.h"
 #include "../core/dtc_baseline.h"
 #include "../core/functional_discovery.h"
 #include "../core/isotp.h"
@@ -1754,6 +1755,26 @@ String dtcModuleMessage(const DtcModuleResult& result)
     return "";
 }
 
+// Escape reference text at the JSON boundary (quotes, slashes and controls).
+void appendDtcJsonText(String& json, const char* text)
+{
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(text); *p; ++p)
+    {
+        if (*p == '"' || *p == '\\')
+        {
+            json += '\\';
+            json += static_cast<char>(*p);
+        }
+        else if (*p < 0x20)
+        {
+            char escaped[7];
+            std::snprintf(escaped, sizeof(escaped), "\\u%04X", *p);
+            json += escaped;
+        }
+        else json += static_cast<char>(*p);
+    }
+}
+
 String dtcScanJson(const StoredDtcBaseline* saved)
 {
     const DtcScanContext& context = saved ? saved->context : dtcContext;
@@ -1764,6 +1785,16 @@ String dtcScanJson(const StoredDtcBaseline* saved)
         const size_t count = saved ? saved->modules[i].dtcCount : dtcResults[i].report.storedCount;
         const size_t rawLength = saved ? saved->modules[i].rawLength : dtcResults[i].report.rawLength;
         reserveBytes += 512 + count * 80 + rawLength * 3;
+        DtcReport restored;
+        if (saved) parseDtcReport(saved->modules[i].raw, rawLength, restored);
+        const DtcReport& report = saved ? restored : dtcResults[i].report;
+        for (size_t j = 0; j < report.storedCount; ++j)
+        {
+            const DtcDescription description = lookupDtcDescription(report.records[j]);
+            reserveBytes += 40 + std::strlen(dtcDescriptionSourceName(description.source));
+            for (const unsigned char* p = reinterpret_cast<const unsigned char*>(description.text); *p; ++p)
+                reserveBytes += *p < 0x20 ? 6 : (*p == '"' || *p == '\\') ? 2 : 1;
+        }
     }
     if (!json.reserve(reserveBytes))
         return "{\"phase\":\"error\",\"available\":false,\"message\":\"Insufficient memory to display scan\"}";
@@ -1850,6 +1881,11 @@ String dtcScanJson(const StoredDtcBaseline* saved)
             formatDtcRaw(record, raw, sizeof(raw));
             json += "{\"code\":\"";
             json += code;
+            const DtcDescription description = lookupDtcDescription(record);
+            json += "\",\"description\":\"";
+            appendDtcJsonText(json, description.text);
+            json += "\",\"descriptionSource\":\"";
+            json += dtcDescriptionSourceName(description.source);
             json += "\",\"status\":\"";
             char status[5] = {};
             std::snprintf(status, sizeof(status), "0x%02X", record.status);
