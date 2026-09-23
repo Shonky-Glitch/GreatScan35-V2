@@ -2,6 +2,16 @@
 
 #include <cstdint>
 
+#if __has_include("greatscan_local.h")
+#include "greatscan_local.h"
+#endif
+#ifndef GREATSCAN_CENTURY_BATTERY_ADDRESS
+#define GREATSCAN_CENTURY_BATTERY_ADDRESS ""
+#endif
+#ifndef GREATSCAN_CENTURY_BATTERY_ADDRESS_TYPE
+#define GREATSCAN_CENTURY_BATTERY_ADDRESS_TYPE 0
+#endif
+
 namespace ProjectConfig
 {
 constexpr const char* kDeviceName = "GreatScan 3.5 V2";
@@ -42,6 +52,13 @@ constexpr float kRangeMinimumTripDistanceKm = 1.0f;
 
 constexpr const char* kApSsid = "GreatScan-3.5-V2";
 constexpr const char* kApPassword = "GreatScan35";
+// Private device selection lives in the ignored greatscan_local.h file.
+// An empty address disables the Century monitor on an unconfigured checkout.
+constexpr const char* kCenturyBatteryAddress = GREATSCAN_CENTURY_BATTERY_ADDRESS;
+constexpr uint8_t kCenturyBatteryAddressType = GREATSCAN_CENTURY_BATTERY_ADDRESS_TYPE;
+constexpr uint32_t kCenturyPollMs = 1000;
+constexpr uint32_t kCenturyStaleMs = 5000;
+constexpr uint32_t kCenturyReconnectMs = 15000;
 constexpr uint8_t kApIpA = 192;
 constexpr uint8_t kApIpB = 168;
 constexpr uint8_t kApIpC = 8;

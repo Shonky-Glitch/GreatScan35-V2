@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">GreatScan 3.5</string>
+    <string name="brand">GREATSCAN 3.5</string>
+    <string name="subtitle">Vehicle Monitor &amp; Diagnostics</string>
+    <string name="connecting">Connecting…</string>
+    <string name="loading">ESP FOUND\nLoading GreatScan…</string>
+    <string name="waiting">Waiting for GreatScan…</string>
+    <string name="reconnecting">Reconnecting to GreatScan…</string>
+    <string name="wifi_hint">Connect to the GreatScan Wi-Fi network.</string>
+    <string name="retry">RETRY</string>
+    <string name="wifi_settings">WI-FI SETTINGS</string>
+    <string name="options">GreatScan options</string>
+    <string name="fullscreen_on">Enable full screen</string>
+    <string name="fullscreen_off">Leave full screen</string>
+    <string name="exit_app">Exit GreatScan</string>
+    <string name="exit_question">Close GreatScan?</string>
+    <string name="stay">Stay connected</string>
+    <string name="browser_unavailable">No browser is available to open this link.</string>
+    <string name="back_hint">Back opens display options and exit.</string>
+</resources>

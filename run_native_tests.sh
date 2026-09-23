@@ -13,3 +13,9 @@ c++ -std=c++17 -Wall -Wextra -Werror \
   -o /tmp/greatscan35_v2_native_tests
 
 /tmp/greatscan35_v2_native_tests
+
+c++ -std=c++17 -Wall -Wextra -Werror \
+  -Isrc/core tests/century_protocol_test.cpp src/core/century_protocol.cpp \
+  -o /tmp/greatscan35_v2_century_tests
+
+/tmp/greatscan35_v2_century_tests

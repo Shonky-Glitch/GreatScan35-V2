@@ -21,6 +21,8 @@
 #include "../core/protocol_types.h"
 #include "../core/trip_computer.h"
 #include "../network/web_dashboard.h"
+#include "../battery/century_monitor.h"
+#include "../core/century_protocol.h"
 
 namespace
 {
@@ -1633,6 +1635,22 @@ String statusJson()
     json += ",\"engineRunning\":" + String(tripSample.engineRunning ? "true" : "false");
     json += ",\"tripDriveActive\":" + String(tripComputer.currentDriveActive() ? "true" : "false");
     json += ",\"tankCapacity\":" + String(ProjectConfig::kTankCapacityL, 0);
+    const auto century = CenturyMonitor::snapshot();
+    json += ",\"centuryStatus\":\"";
+    json += CenturyMonitor::statusText(century, nowMs);
+    json += "\"";
+    json += ",\"centuryConnected\":" + String(century.connected ? "true" : "false");
+    json += ",\"centuryFrames\":" + String(century.frames);
+    json += ","; appendNumberJson(json, "centuryVoltage", century.voltage,
+        century.connected && Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 2);
+    json += ","; appendNumberJson(json, "centuryCurrent", century.currentA,
+        century.connected && Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 3);
+    json += ","; appendNumberJson(json, "centuryTemperature", century.temperatureC,
+        century.connected && century.temperatureValid &&
+        Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 0);
+    json += ","; appendNumberJson(json, "centurySoc", century.soc,
+        century.connected && century.socValid &&
+        Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 0);
     json += ","; appendNumberJson(json, "instantEconomy", instantEconomy, instantEconomy > 0.0, 1);
     json += ","; appendNumberJson(json, "fuelRemaining", fuelRemainingL, fuelRemainingValid, 1);
     json += ","; appendMetricJson(json, "rpm", liveData.rpm, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
@@ -2026,6 +2044,7 @@ void setupGreatScan()
     {
         Serial.println("[WEB] Dashboard startup failed");
     }
+    CenturyMonitor::begin();
 }
 
 void loopGreatScan()

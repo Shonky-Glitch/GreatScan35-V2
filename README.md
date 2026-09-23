@@ -37,6 +37,52 @@ Ford Ranger PX2/PX3 live-data and read-only diagnostic firmware for the Autospor
 - Automatic or unrestricted DID sweeps.
 - BMW and Toyota manufacturer diagnostics.
 
+## Century Lithium Pro Bluetooth monitor
+
+The Vehicle tab includes a separate C12-100XLi+ auxiliary-battery section with
+voltage, current, temperature, charge percentage and connection status. The existing
+Ford starter-battery gauges are independent of this monitor. The Android WebView
+app displays the same updated dashboard without an APK change.
+
+Copy `include/greatscan_local.example.h` to the Git-ignored
+`include/greatscan_local.h` and set the battery address and address type there.
+An empty address (or missing local header) disables BLE startup. The tested
+battery's settings remain in the local header on the original development PC.
+Close/disconnect the Century phone
+app and nRF Connect before using GreatScan with the battery.
+
+The BLE worker connects in the background, enumerates the battery's services and
+characteristics as Android does, subscribes to FFE1 under FFE0, and
+sends the captured live-data request once per second. Failed connections retry
+after 15 seconds; no valid live replies for 15 seconds triggers a reconnect.
+All four measurements expire after 5 seconds without valid live replies.
+Disconnects clear all values immediately. BLE operations do
+not run in the CAN/dashboard loop.
+
+CRC-16/MODBUS validates the 55-byte live responses. Voltage uses the observed
+little-endian millivolt field at offsets 15–16, consistent with the Century app.
+Charge percentage uses byte 33 of the live packet, matching the app's Basic Info
+screen. The standard 180F/2A19 characteristic remains at 100% under load even when
+the app shows less, so it is not used. Current is signed 32-bit little-endian milliamps
+at offsets 17–20; negative is discharge. Four simultaneous app-screen/packet
+matches verified -1.168 A, -1.202 A, -15.328 A and -92.638 A during microwave testing.
+Temperature bytes at offsets 49–52 tracked the app from 22 to 23 degrees C.
+The temperature gauge is available only when all four agree and the byte is
+below 128: individual sensor/aggregation roles and sub-zero encoding remain
+unverified. Positive current is decoded but has not been compared with a charging
+test. Individual cell voltages remain excluded.
+Only the captured live-data request and notification subscriptions are written;
+the monitor does not replay the app's clock-setting or other configuration commands.
+
+The host protocol tests replay all 74 original complete captured responses and
+five app-verified current/temperature samples, and cover current sign, temperature validity,
+CRC corruption, notification fragmentation, resynchronisation and expiry. Firmware
+build and host tests do not establish hardware compatibility on their own.
+The first COM8 board test received CRC-valid live replies (13.25 V, 0.000 A,
+22 C and 95% SOC). Full GATT enumeration resolved the initial UUID-specific
+discovery failure. Reconnect behaviour, dashboard viewing and Wi-Fi/CAN
+coexistence under vehicle traffic still require hardware testing.
+
 ## First build
 
 Open this folder in VS Code with PlatformIO. Select `esp32-can-x2` and run **Build** only. Do not upload until the build succeeds and the configuration has been reviewed.
