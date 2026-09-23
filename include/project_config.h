@@ -15,6 +15,8 @@
 namespace ProjectConfig
 {
 constexpr const char* kDeviceName = "GreatScan 3.5 V2";
+// Phone pages remain available in source; this build dedicates Wi-Fi to display telemetry.
+constexpr bool kEnablePhoneDashboard = false;
 
 constexpr int kCan1RxPin = 6;
 constexpr int kCan1TxPin = 7;

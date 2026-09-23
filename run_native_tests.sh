@@ -19,3 +19,7 @@ c++ -std=c++17 -Wall -Wextra -Werror \
   -o /tmp/greatscan35_v2_century_tests
 
 /tmp/greatscan35_v2_century_tests
+
+c++ -std=c++17 -Wall -Wextra -Werror tests/telemetry_protocol_test.cpp \
+  -o /tmp/greatscan35_v2_telemetry_tests
+/tmp/greatscan35_v2_telemetry_tests

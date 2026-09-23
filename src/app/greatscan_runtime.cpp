@@ -21,6 +21,7 @@
 #include "../core/protocol_types.h"
 #include "../core/trip_computer.h"
 #include "../network/web_dashboard.h"
+#include "../network/espnow_telemetry.h"
 #include "../battery/century_monitor.h"
 #include "../core/century_protocol.h"
 
@@ -1489,36 +1490,160 @@ TripSample currentTripSample(const uint32_t nowMs)
     return sample;
 }
 
-void saveTripA()
+void sendDisplayTelemetry(const uint32_t nowMs)
+{
+    using namespace Telemetry;
+    static uint32_t lastSendMs = 0;
+    if (uint32_t(nowMs - lastSendMs) < IntervalMs) return;
+    lastSendMs = nowMs;
+    Packet p;
+    const auto sample = currentTripSample(nowMs);
+    auto metric = [&](Field field, const Metric& value, uint32_t timeout, float scale=1.0f) {
+        set(p, field, value.value * scale, metricFresh(value, nowMs, timeout));
+    };
+    const auto live = ProjectConfig::kLiveMetricStaleMs;
+    const auto slow = ProjectConfig::kSlowMetricStaleMs;
+    set(p, Speed, sample.speedKph, sample.speedValid);
+    const auto* rpm = preferredFreshMetric(liveData.rpm, live, liveData.pcmRpm, slow, nowMs);
+    set(p, Rpm, rpm ? rpm->value : 0, rpm != nullptr);
+    metric(BoostPsi, liveData.boostKpa, live, 0.14503774f);
+    metric(Gear, liveData.pcmEngagedGear, slow);
+    metric(Selector, liveData.tcmRangeSelectorRaw, slow);
+    metric(Coolant, liveData.coolantC, slow);
+    metric(FuelRemaining, liveData.fuelLevelPct, slow, ProjectConfig::kTankCapacityL / 100.0f);
+    metric(Atf, liveData.tcmAtfC, slow);
+    metric(Odometer, liveData.odometerKm, slow);
+    set(p, FuelRate, sample.fuelRateLph, sample.fuelRateValid);
+    metric(Load, liveData.engineLoadPct, slow);
+    metric(EgtPre, liveData.egt13C, slow);
+    metric(EgtPost, liveData.egt12C, slow);
+    metric(Dpf, liveData.dpfPct, slow);
+    metric(StarterVoltage, liveData.batteryVoltageV, slow);
+    metric(StarterSoc, liveData.batterySocPct, slow);
+    metric(Map, liveData.mapKpa, slow);
+    metric(Baro, liveData.baroKpa, slow);
+    metric(Maf, liveData.mafGps, slow);
+    metric(Throttle, liveData.throttlePct, slow);
+    metric(Intake, liveData.intakeAirC, slow);
+    metric(ChargeAir, liveData.airChargeTempC, slow);
+    metric(EngineSeconds, liveData.engineRunTimeS, slow);
+    metric(ModuleVoltage, liveData.moduleVoltageV, slow);
+    metric(FuelLevel, liveData.fuelLevelPct, slow);
+    metric(Rail, liveData.fuelRailPressureMpa, slow);
+    metric(DesiredRail, liveData.desiredFuelPressureMpa, slow);
+    metric(FuelTemp, liveData.fuelTempC, slow);
+    metric(Egr, liveData.commandedEgrPct, slow);
+    metric(EgrError, liveData.egrErrorPct, slow);
+    metric(CommandedGear, liveData.tcmCommandedGear, slow);
+    metric(ShiftInput, liveData.tcmShiftInputRaw, slow);
+    metric(OutputShaft, liveData.tcmOutputShaftRpm, slow);
+    metric(AtfSensorVoltage, liveData.tcmTemperatureSensorVoltageV, slow);
+    metric(TcmVoltage, liveData.tcmSupplyVoltageV, slow);
+    metric(TcmHighSpeed, liveData.tcmHighResolutionSpeedKph, slow);
+    metric(StarterCurrent, liveData.batteryCurrentA, slow);
+    metric(StarterTemp, liveData.batteryTempC, slow);
+    metric(OutsideAir, liveData.outsideAirC, slow);
+    metric(Ambient, liveData.ambientC, slow);
+    metric(DistanceMil, liveData.distanceMilOnKm, slow);
+    metric(DistanceClear, liveData.distanceSinceCodesClearedKm, slow);
+    metric(Steering, liveData.steeringWheelAngleDeg, live);
+    metric(Dimmer, liveData.cornerLampDashDimActive, slow);
+    metric(PcmCoolant, liveData.pcmCoolantC, slow);
+    metric(PcmRpm, liveData.pcmRpm, slow);
+    metric(PcmSpeed, liveData.pcmSpeedKph, slow);
+    metric(PcmIntake, liveData.pcmIntakeAirC, slow);
+    metric(PcmAmbient, liveData.pcmAmbientC, slow);
+    metric(PcmFuelRate, liveData.pcmFuelRateLph, slow);
+    metric(TcmRpm, liveData.tcmRpm, slow);
+    metric(TcmSpeed, liveData.tcmSpeedKph, slow);
+    metric(StandardSpeed, liveData.speedKph, live);
+    metric(PcmHighSpeed, liveData.pcmHighResolutionSpeedKph, live);
+    const auto battery = CenturyMonitor::snapshot();
+    const bool fresh = battery.connected && Century::fresh(battery.voltageValid, battery.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs);
+    set(p, AuxVoltage, battery.voltage, fresh);
+    set(p, AuxCurrent, battery.currentA, fresh);
+    set(p, AuxTemp, battery.temperatureC, fresh && battery.temperatureValid);
+    set(p, AuxSoc, battery.soc, fresh && battery.socValid);
+    auto trip = [&](Field first, const TripAccumulator& value) {
+        const double economy = TripComputer::averageEconomyLPer100Km(value);
+        const double speed = TripComputer::averageSpeedKph(value);
+        set(p, first, value.distanceKm);
+        set(p, Field(first+1), value.elapsedMs / 1000.0);
+        set(p, Field(first+2), economy, economy > 0);
+        set(p, Field(first+3), value.fuelUsedL);
+        set(p, Field(first+4), economy > 0 ? p.values[FuelRemaining] * 100 / economy : 0,
+            value.distanceKm >= ProjectConfig::kRangeMinimumTripDistanceKm && economy > 0 && has(p, FuelRemaining));
+        set(p, Field(first+5), speed, speed >= 0);
+    };
+    trip(DriveDistance, tripComputer.currentDrive());
+    trip(TripDistance, tripComputer.tripA());
+    trip(TripBDistance, tripComputer.tripB());
+    auto peaks = [&](Field first, const TripAccumulator& value) {
+        set(p, first, value.maxBoostKpa * 0.14503774f, value.hasBoost);
+        set(p, Field(first+1), value.maxEgt13C, value.hasEgt13);
+        set(p, Field(first+2), value.maxEgt12C, value.hasEgt12);
+        set(p, Field(first+3), value.maxCoolantC, value.hasCoolant);
+        set(p, Field(first+4), value.maxRailPressureMpa, value.hasRailPressure);
+        set(p, Field(first+5), value.movingMs / 1000.0);
+    };
+    peaks(DrivePeakBoost, tripComputer.currentDrive());
+    peaks(TripPeakBoost, tripComputer.tripA());
+    peaks(TripBPeakBoost, tripComputer.tripB());
+    set(p, InstantEconomy, sample.speedKph > 0 ? sample.fuelRateLph*100/sample.speedKph : 0,
+        sample.speedValid && sample.fuelRateValid && sample.speedKph >= ProjectConfig::kInstantEconomyMinimumSpeedKph);
+    // Bitfield: started, discovering, retrying, GWM present, IPC present, diagnostic live.
+    const bool diagnosticLive = (can2GwmPresent && can2GwmLastMatchedResponseMs && uint32_t(nowMs-can2GwmLastMatchedResponseMs)<ProjectConfig::kCan2DiscoverySilenceMs) ||
+        (can2IpcPresent && can2IpcLastMatchedResponseMs && uint32_t(nowMs-can2IpcLastMatchedResponseMs)<ProjectConfig::kCan2DiscoverySilenceMs);
+    set(p, Can2State, (buses[1].started ? 1:0) | (can2DiscoveryInProgress() ? 2:0) |
+        (can2DiscoveryPhase==Can2DiscoveryPhase::RetryDelay ? 4:0) | (can2GwmPresent ? 8:0) |
+        (can2IpcPresent ? 16:0) | (diagnosticLive ? 32:0));
+    set(p, CenturyState, static_cast<uint8_t>(battery.state));
+    if (sample.engineRunning) p.flags |= EngineRunning;
+    if (buses[0].lastRxMs && uint32_t(nowMs-buses[0].lastRxMs) <= live) p.flags |= Can1Traffic;
+    if (buses[1].lastRxMs && uint32_t(nowMs-buses[1].lastRxMs) <= live) p.flags |= Can2Traffic;
+    if (fresh) p.flags |= CenturyConnected;
+    if (metricFresh(liveData.cornerLampDashDimActive, nowMs, slow) && liveData.cornerLampDashDimActive.value == 1) p.flags |= Dimmed;
+    EspNowTelemetry::send(p);
+}
+
+bool saveTripA()
 {
     if (!tripPreferencesReady)
     {
-        return;
+        return false;
     }
     StoredTripA stored;
     stored.magic = kStoredTripMagic;
     stored.trip = tripComputer.tripA();
-    tripPreferences.putBytes("tripA", &stored, sizeof(stored));
+    const bool savedA = tripPreferences.putBytes("tripA", &stored, sizeof(stored)) == sizeof(stored);
+    stored.trip = tripComputer.tripB();
+    const bool savedB = tripPreferences.putBytes("tripB", &stored, sizeof(stored)) == sizeof(stored);
     lastTripSaveMs = millis();
+    return savedA && savedB;
 }
 
 void beginTripComputer(const uint32_t nowMs)
 {
     tripComputer.begin(nowMs);
     tripPreferencesReady = tripPreferences.begin("greatscan-trip", false);
-    if (!tripPreferencesReady || tripPreferences.getBytesLength("tripA") != sizeof(StoredTripA))
+    if (!tripPreferencesReady)
     {
         return;
     }
 
     StoredTripA stored;
-    if (tripPreferences.getBytes("tripA", &stored, sizeof(stored)) == sizeof(stored) &&
+    if (tripPreferences.getBytesLength("tripA") == sizeof(stored) && tripPreferences.getBytes("tripA", &stored, sizeof(stored)) == sizeof(stored) &&
         stored.magic == kStoredTripMagic)
     {
         tripComputer.restoreTripA(stored.trip);
         Serial.printf("[TRIP] restored Trip A %.1f km, %.2f L\n",
                       stored.trip.distanceKm,
                       stored.trip.fuelUsedL);
+    }
+    if (tripPreferences.getBytesLength("tripB") == sizeof(stored) && tripPreferences.getBytes("tripB", &stored, sizeof(stored)) == sizeof(stored) && stored.magic == kStoredTripMagic)
+    {
+        tripComputer.restoreTripB(stored.trip);
+        Serial.printf("[TRIP] restored Trip B %.1f km, %.2f L\n", stored.trip.distanceKm, stored.trip.fuelUsedL);
     }
 }
 
@@ -1539,9 +1664,9 @@ void tickTripComputer(const uint32_t nowMs)
 bool resetTripAFromDashboard()
 {
     tripComputer.resetTripA();
-    saveTripA();
+    const bool saved = saveTripA();
     Serial.println("[TRIP] Trip A reset from dashboard");
-    return true;
+    return saved;
 }
 
 void appendTripJson(String& json, const char* prefix, const TripAccumulator& trip)
@@ -1963,6 +2088,54 @@ String savedDtcJson()
     return dtcScanJson(scan.get());
 }
 
+void handleDisplayControl(const DisplayControl::Request& request, DisplayControl::Response& out)
+{
+    using namespace DisplayControl;
+    if (request.action == ResetTrip || request.action == ResetTripB) {
+        if (request.action == ResetTripB) { tripComputer.resetTripB(); out.accepted=saveTripA(); }
+        else out.accepted=resetTripAFromDashboard();
+        snprintf(out.message,sizeof(out.message),"%s",out.accepted ? (request.action==ResetTripB ? "Trip B reset" : "Trip A reset") : "Reset in RAM; saving failed");
+        return;
+    }
+    if (request.action == StartScan) {
+        out.accepted=startDtcScanFromDashboard();
+        snprintf(out.message,sizeof(out.message),"%s",out.accepted ? "Read-only scan started" : "A scan is already running");
+        return;
+    }
+    out.accepted=1;
+    std::unique_ptr<StoredDtcBaseline> saved;
+    if (request.saved) {
+        saved.reset(new (std::nothrow) StoredDtcBaseline{});
+        Preferences storage;
+        const bool opened=saved && storage.begin("greatscan-dtc",true);
+        const bool valid=opened && loadDtcBaseline(storage,*saved);
+        if (opened) storage.end();
+        if (!valid) {
+            snprintf(out.message,sizeof(out.message),"No valid saved baseline available");
+            return;
+        }
+    }
+    out.available=1;
+    out.context=DisplayControl::contextFrom(saved ? saved->context : dtcContext);
+    out.phase=saved ? 2 : static_cast<uint8_t>(dtcScan.phase);
+    out.completed=saved ? FordPx2Profile::ModuleCount : dtcScan.completed;
+    out.current=dtcScanActive() ? dtcScan.currentIndex : 0;
+    snprintf(out.message,sizeof(out.message),"%s",saved ? "Latest successful scan (saved)" : dtcSaveMessage);
+    for (size_t i=0;i<FordPx2Profile::ModuleCount;++i) {
+        auto& m=out.modules[i];
+        if (saved) { m.state=saved->modules[i].dtcCount ? 3:2; m.count=saved->modules[i].dtcCount; }
+        else {
+            const auto& value=dtcResults[i];
+            m.state=static_cast<uint8_t>(value.state); m.error=static_cast<uint8_t>(value.error);
+            m.nrc=value.negativeResponseCode; m.count=value.report.reportedCount; m.truncated=value.report.truncated;
+        }
+    }
+    const size_t index=request.module;
+    out.rawLength=saved ? saved->modules[index].rawLength : dtcResults[index].report.rawLength;
+    out.completedMs=saved ? saved->modules[index].completedMs : dtcResults[index].completedMs;
+    memcpy(out.raw,saved ? saved->modules[index].raw : dtcResults[index].report.rawResponse,out.rawLength);
+}
+
 void saveDtcBaseline()
 {
     dtcSavePending = false;
@@ -2035,15 +2208,16 @@ void setupGreatScan()
     Serial.printf("[CAN2] %s at 500 kbit/s\n", startCan2() ? "started" : "FAILED");
     beginCan2Discovery(millis());
 
-    if (dashboard.begin(statusJson, resetTripAFromDashboard, dtcStatusJson, startDtcScanFromDashboard, savedDtcJson))
+    if (ProjectConfig::kEnablePhoneDashboard && dashboard.begin(statusJson, resetTripAFromDashboard, dtcStatusJson, startDtcScanFromDashboard, savedDtcJson))
     {
         Serial.printf("[WEB] SSID %s\n", ProjectConfig::kApSsid);
         Serial.println("[WEB] Open http://192.168.8.1/");
     }
     else
     {
-        Serial.println("[WEB] Dashboard startup failed");
+        Serial.println(ProjectConfig::kEnablePhoneDashboard ? "[WEB] Dashboard startup failed" : "[WEB] Phone dashboard paused");
     }
+    Serial.printf("[DISPLAY] ESP-NOW channel 1: %s\n", EspNowTelemetry::begin(ProjectConfig::kEnablePhoneDashboard) ? "started" : "FAILED");
     CenturyMonitor::begin();
 }
 
@@ -2060,7 +2234,9 @@ void loopGreatScan()
     scheduleBus(CanBus::Can2, nowMs);
     tickTripComputer(nowMs);
     if (dtcSavePending) saveDtcBaseline();
-    dashboard.tick();
+    if (ProjectConfig::kEnablePhoneDashboard) dashboard.tick();
+    EspNowTelemetry::tickControl(handleDisplayControl);
+    sendDisplayTelemetry(nowMs);
 
     delay(2);
 }

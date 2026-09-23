@@ -329,6 +329,23 @@ int main()
     assert(tripComputer.tripA().distanceKm > 100.0);
     tripComputer.resetTripA();
     assert(tripComputer.tripA().distanceKm == 0.0);
+    assert(tripComputer.tripB().distanceKm > 100.0);
+    const auto savedB = tripComputer.tripB();
+    tripComputer.tick(3603000U, tripSample);
+    const auto savedA = tripComputer.tripA();
+    const auto driveBeforeReset = tripComputer.currentDrive();
+    tripComputer.resetTripB();
+    assert(tripComputer.tripB().distanceKm == 0.0);
+    assert(tripComputer.tripA().distanceKm == savedA.distanceKm);
+    assert(tripComputer.currentDrive().distanceKm == driveBeforeReset.distanceKm);
+    TripComputer restoredTrips;
+    restoredTrips.restoreTripA(savedA);
+    restoredTrips.restoreTripB(savedB);
+    restoredTrips.begin(0);
+    restoredTrips.tick(1000, tripSample);
+    assert(restoredTrips.tripA().distanceKm > savedA.distanceKm);
+    assert(restoredTrips.tripB().distanceKm > savedB.distanceKm);
+    assert(restoredTrips.tripB().maxEgt13C == savedB.maxEgt13C);
 
     std::cout << "GreatScan 3.5 V2 native smoke tests passed\n";
     return 0;

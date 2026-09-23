@@ -45,10 +45,13 @@ public:
     void begin(uint32_t nowMs);
     void tick(uint32_t nowMs, const TripSample& sample);
     void resetTripA();
+    void resetTripB();
     void restoreTripA(const TripAccumulator& saved);
+    void restoreTripB(const TripAccumulator& saved);
 
     const TripAccumulator& currentDrive() const { return currentDrive_; }
     const TripAccumulator& tripA() const { return tripA_; }
+    const TripAccumulator& tripB() const { return tripB_; }
     bool currentDriveActive() const { return currentDriveActive_; }
 
     static double averageEconomyLPer100Km(const TripAccumulator& trip);
@@ -59,6 +62,7 @@ private:
 
     TripAccumulator currentDrive_{};
     TripAccumulator tripA_{};
+    TripAccumulator tripB_{};
     uint32_t lastTickMs_ = 0;
     bool initialized_ = false;
     bool engineWasRunning_ = false;

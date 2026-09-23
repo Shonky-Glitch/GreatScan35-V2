@@ -2,6 +2,12 @@
 
 Ford Ranger PX2/PX3 live-data and read-only diagnostic firmware for the Autosport Labs ESP32-CAN-X2.
 
+## Waveshare display branch
+
+This branch adds the ESP-NOW touchscreen dashboard in [`display/`](display/README.md),
+with scrolling tabs, all existing gauges and DTC features, and independent
+persistent Trip A/B. Phone service is paused by default; its source is retained.
+
 ## V2 scope
 
 - CAN1: ESP32-S3 TWAI, GPIO 7 TX / GPIO 6 RX, fixed 500 kbit/s.
@@ -22,7 +28,7 @@ Ford Ranger PX2/PX3 live-data and read-only diagnostic firmware for the Autospor
 - TCM DID `1E1C` supplies confirmed ATF temperature; `1E1D` remains displayed separately as transmission-fluid temperature-sensor voltage.
 - The phone dashboard's six permanent driving cards are high-resolution speed, RPM, boost, selector/engaged gear, coolant temperature, and calculated fuel remaining for the configured 80 L tank. ATF temperature and IPC odometer sit directly below them, with CAN2/IPC state underneath. The Vehicle page includes a live top-view steering graphic, and the confirmed corner-lamp state automatically selects a darker night theme.
 - Tabbed phone sections contain Trip, Engine, Fuel/DPF, Transmission, Vehicle, and confirmed duplicate/reference signals.
-- The trip computer provides an automatically reset This Drive record and a persistent, manually reset Trip A. Both include distance, time, fuel used, average economy, average moving speed, estimated range, and peak boost/EGT/coolant/rail pressure. Trip A is checkpointed to NVS once per minute while running and when the engine stops.
+- The trip computer provides an automatically reset This Drive record and persistent, independently reset Trip A and Trip B. All include distance, time, fuel used, average economy, average moving speed, estimated range, and peak boost/EGT/coolant/rail pressure. Trip A and B are checkpointed to separate NVS keys once per minute while running and when the engine stops.
 - Phone dashboard at `http://192.168.8.1/`.
 - iPhone/iPad Home Screen support with a standalone manifest, safe-area layout, and a dedicated touch icon. In Safari, open `http://192.168.8.1/`, tap **Share**, then **Add to Home Screen**.
 - Live status and DTC responses are explicitly marked `no-store`. If the ESP becomes temporarily unreachable while the dashboard is open, it shows `Waiting for GreatScan 3.5` and resumes automatically through the existing polling loop.

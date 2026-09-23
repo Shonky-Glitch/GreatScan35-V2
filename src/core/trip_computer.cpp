@@ -51,6 +51,7 @@ void TripComputer::tick(const uint32_t nowMs, const TripSample& sample)
     {
         accumulate(currentDrive_, elapsedMs, sample);
         accumulate(tripA_, elapsedMs, sample);
+        accumulate(tripB_, elapsedMs, sample);
     }
     else if (engineWasRunning_)
     {
@@ -69,6 +70,9 @@ void TripComputer::restoreTripA(const TripAccumulator& saved)
 {
     tripA_ = saved;
 }
+
+void TripComputer::resetTripB() { tripB_ = {}; }
+void TripComputer::restoreTripB(const TripAccumulator& saved) { tripB_ = saved; }
 
 double TripComputer::averageEconomyLPer100Km(const TripAccumulator& trip)
 {
