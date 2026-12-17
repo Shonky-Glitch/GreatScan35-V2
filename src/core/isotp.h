@@ -15,10 +15,11 @@ public:
         Continued,
         Complete,
         Error,
+        Overflow,
     };
 
     Result ingest(uint32_t sourceId, const uint8_t* frame, size_t frameLength, uint32_t nowMs);
-    void expire(uint32_t nowMs, uint32_t timeoutMs);
+    bool expire(uint32_t nowMs, uint32_t timeoutMs);
     void reset();
 
     bool active() const { return active_; }

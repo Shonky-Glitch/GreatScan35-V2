@@ -11,9 +11,10 @@ TABLES = (
     ("ford_dtc_database.csv", "FORD_DTC_DATABASE"),
     ("generic_dtc_database.csv", "GENERIC_DTC_DATABASE"),
 )
+DETAIL_TABLE = ("ford_dtc_detail_database.csv", "FORD_DTC_DETAIL_DATABASE")
 
 
-def read_codes(path):
+def read_codes(path, *, detailed=False):
     codes = {}
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
@@ -22,8 +23,9 @@ def read_codes(path):
         for row in reader:
             code = (row.get("code") or "").strip()
             description = (row.get("description") or "").strip()
-            if None in row or not re.fullmatch(r"[PCBU][0-3][0-9A-F]{3}", code):
-                raise ValueError(f"{path}:{reader.line_num}: invalid base code/columns")
+            pattern = r"[PCBU][0-3][0-9A-F]{3}:[0-9A-F]{2}" if detailed else r"[PCBU][0-3][0-9A-F]{3}"
+            if None in row or not re.fullmatch(pattern, code):
+                raise ValueError(f"{path}:{reader.line_num}: invalid {'full' if detailed else 'base'} code/columns")
             if not description or any(ord(c) < 32 or ord(c) == 127 for c in description):
                 raise ValueError(f"{path}:{reader.line_num}: empty description or control character")
             if code in codes:
@@ -36,10 +38,17 @@ def code_key(code):
     return ("PCBU".index(code[0]) << 14) | int(code[1:], 16)
 
 
+def detail_code_key(code):
+    base, failure_type = code.split(':')
+    return (code_key(base) << 8) | int(failure_type, 16)
+
+
 def generate(data_dir):
-    tables = [(name, read_codes(data_dir / filename)) for filename, name in TABLES]
+    tables = [(name, read_codes(data_dir / filename), "DtcDatabaseEntry", code_key) for filename, name in TABLES]
+    filename, name = DETAIL_TABLE
+    tables.append((name, read_codes(data_dir / filename, detailed=True), "DtcDetailDatabaseEntry", detail_code_key))
     # Pool across all priorities, not just within individual tables.
-    descriptions = sorted({text for _, rows in tables for text in rows.values()})
+    descriptions = sorted({text for _, rows, _, _ in tables for text in rows.values()})
     offsets, pool = {}, bytearray()
     for description in descriptions:
         offsets[description] = len(pool)
@@ -50,13 +59,14 @@ def generate(data_dir):
     for description in descriptions:
         lines.append('    "' + ''.join(f"\\{byte:03o}" for byte in description.encode("utf-8") + b"\0") + '"')
     lines += ['    "";', ""]
-    for name, rows in tables:
-        lines.append(f"static const DtcDatabaseEntry {name}[] DTC_FLASH = {{")
-        for code in sorted(rows, key=code_key):
-            lines.append(f"    {{{offsets[rows[code]]}U, 0x{code_key(code):04X}}}, // {code}")
+    for name, rows, entry_type, encode in tables:
+        lines.append(f"static const {entry_type} {name}[] DTC_FLASH = {{")
+        digits = 6 if entry_type == "DtcDetailDatabaseEntry" else 4
+        for code in sorted(rows, key=encode):
+            lines.append(f"    {{{offsets[rows[code]]}U, 0x{encode(code):0{digits}X}}}, // {code}")
         lines += ["    {UINT32_MAX, 0}, // Nonmatching sentinel (also supports empty tables).",
                   "};", f"static constexpr size_t {name}_COUNT = {len(rows)};", ""]
-    return "\n".join(lines), {name: len(rows) for name, rows in tables}, len(pool) + 1
+    return "\n".join(lines), {name: len(rows) for name, rows, _, _ in tables}, len(pool) + 1
 
 
 def main():

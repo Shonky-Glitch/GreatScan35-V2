@@ -1,0 +1,10 @@
+Source: https://github.com/Wal33D/dtc-database
+Commit: 04c43d72e7db7197658b6f72fe582c5076d9eee8
+License: MIT; see dtc-database-MIT.txt
+Imported: 9248 generic reference descriptions
+Excluded OEM/reserved rows: 167
+Excluded conflicting codes: P3400
+p_codes.txt: d2a0c187e08f547c29862026154ccdcd03ecd8f962a30de5f2fe72f2fd2e18d8
+c_codes.txt: 2804edb27e96e7bbcbd651938ea239cd66b6a11cfd59f7f4c8b09104ccfd1386
+b_codes.txt: 762278744561d146d1a344ebb820fa5db5317fe3239e219cc885698725bb6913
+u_codes.txt: 2fb998f27bcfc45765cfdf819407c4bfb9495d84dbe360a916ef7b623d224238

@@ -13,12 +13,14 @@ void IsoTpReassembler::reset()
     nextSequence_ = 1;
 }
 
-void IsoTpReassembler::expire(const uint32_t nowMs, const uint32_t timeoutMs)
+bool IsoTpReassembler::expire(const uint32_t nowMs, const uint32_t timeoutMs)
 {
     if (active_ && static_cast<uint32_t>(nowMs - lastFrameMs_) > timeoutMs)
     {
         reset();
+        return true;
     }
+    return false;
 }
 
 IsoTpReassembler::Result IsoTpReassembler::ingest(
@@ -32,7 +34,11 @@ IsoTpReassembler::Result IsoTpReassembler::ingest(
         return Result::Ignored;
     }
 
+    if (active_ && sourceId != sourceId_) return Result::Ignored;
+    if (frameLength > 8) { reset(); return Result::Error; }
+
     const uint8_t frameType = frame[0] >> 4;
+    if (active_ && (frameType == 0 || frameType == 1)) { reset(); return Result::Error; }
     if (frameType == 0x0)
     {
         const size_t length = frame[0] & 0x0F;
@@ -53,18 +59,19 @@ IsoTpReassembler::Result IsoTpReassembler::ingest(
 
     if (frameType == 0x1)
     {
-        if (frameLength < 3)
+        if (frameLength != 8)
         {
             reset();
             return Result::Error;
         }
 
         const size_t totalLength = (static_cast<size_t>(frame[0] & 0x0F) << 8) | frame[1];
-        if (totalLength == 0 || totalLength > kCapacity)
+        if (totalLength <= 7)
         {
             reset();
             return Result::Error;
         }
+        if (totalLength > kCapacity) { reset(); return Result::Overflow; }
 
         reset();
         active_ = true;
@@ -101,6 +108,7 @@ IsoTpReassembler::Result IsoTpReassembler::ingest(
 
         const size_t remaining = expected_ - collected_;
         const size_t available = frameLength - 1;
+        if (remaining > available && frameLength != 8) { reset(); return Result::Error; }
         const size_t copyLength = std::min(remaining, available);
         if (collected_ + copyLength > kCapacity)
         {

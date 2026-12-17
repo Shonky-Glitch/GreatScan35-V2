@@ -14,7 +14,11 @@ public:
         ActionHandler resetTripAHandler,
         StatusProvider dtcStatusProvider,
         ActionHandler startDtcScanHandler,
-        StatusProvider savedDtcProvider);
+        StatusProvider savedDtcProvider,
+        StatusProvider obdStatusProvider,
+        ActionHandler startObdHandler,
+        ActionHandler cancelDiagnosticHandler,
+        StatusProvider diagnosticTraceProvider);
     void tick();
 
 private:
@@ -24,4 +28,8 @@ private:
     StatusProvider dtcStatusProvider_ = nullptr;
     ActionHandler startDtcScanHandler_ = nullptr;
     StatusProvider savedDtcProvider_ = nullptr;
+    StatusProvider obdStatusProvider_ = nullptr;
+    ActionHandler startObdHandler_ = nullptr;
+    ActionHandler cancelDiagnosticHandler_ = nullptr;
+    StatusProvider diagnosticTraceProvider_ = nullptr;
 };

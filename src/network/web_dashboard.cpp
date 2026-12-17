@@ -166,13 +166,6 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
         <div><label>CAN2 / IPC</label><output class="can2-copy">--</output></div>
         <div><label>ODOMETER · IPC 404C</label><output data-key="odometer" data-decimals="1" data-unit=" km">--</output></div>
       </div>
-      <div class="group"><h2>Century Lithium Pro auxiliary battery</h2><div class="grid">
-        <div class="metric"><span>Connection</span><output data-key="centuryStatus">--</output></div>
-        <div class="metric"><span>Charge level</span><output data-key="centurySoc" data-decimals="0" data-unit=" %">--</output></div>
-        <div class="metric"><span>Battery voltage</span><output data-key="centuryVoltage" data-decimals="2" data-unit=" V">--</output></div>
-        <div class="metric"><span>Battery current</span><output data-key="centuryCurrent" data-decimals="3" data-unit=" A">--</output><small>Negative means discharging</small></div>
-        <div class="metric"><span>Battery temperature</span><output data-key="centuryTemperature" data-decimals="0" data-unit=" &deg;C">--</output></div>
-      </div><p class="hint">C12-100XLi+ &middot; Close the Century phone app to let GreatScan connect.</p></div>
       <div class="group"><h2>Vehicle and starter battery</h2><div class="grid">
         <div class="metric"><span>Battery state of charge</span><output data-key="batterySoc" data-decimals="0" data-unit=" %">--</output><small>BdyCM 4028</small></div>
         <div class="metric"><span>Battery voltage</span><output data-key="batteryVoltage" data-decimals="2" data-unit=" V">--</output><small>BdyCM 402A</small></div>
@@ -207,6 +200,15 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
       <div id="dtcOverview">
         <div id="dtcEngineWarning" class="dtc-warning">Full scan recommended with engine OFF</div>
         <div id="dtcState" class="group" aria-live="polite"></div>
+        <div class="group"><h2>Generic OBD faults</h2><div class="dtc-panel">
+          <p>Read stored, pending and permanent emissions codes on CAN1. Park with ignition on and engine off.</p>
+          <button id="startObdDtc" class="dtc-action">READ OBD CODES</button>
+          <button id="cancelDtc" class="dtc-back">STOP CURRENT SCAN</button>
+          <p id="obdDtcMessage" aria-live="polite">No OBD scan started.</p>
+          <div id="obdDtcResults"></div>
+          <p><a href="/api/dtc/trace.csv" download="greatscan-dtc-trace.csv">Download latest diagnostic frame log</a></p>
+          <p>The log keeps the latest 512 diagnostic frames. Download it after each scan; the next scan replaces it.</p>
+        </div></div>
         <div class="group"><h2>Saved scans</h2><div class="dtc-panel">
           <p id="dtcSavedMessage" aria-live="polite" style="overflow-wrap:anywhere">Latest successful full scan is kept across restarts.</p>
           <button id="viewSavedDtc" class="dtc-action">SAVED SCANS &middot; LATEST SUCCESSFUL</button>
@@ -257,7 +259,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
     function can2Label(d){if(!d.can2Started)return'FAILED';const m=[];if(d.can2GwmPresent)m.push('GWM');if(d.can2IpcPresent)m.push('IPC');const found=(d.can2ResponderCount??m.length)+'/2',names=m.length?' '+m.join('+'):'';if(d.can2Discovering)return'DISCOVERING '+found+names;if(d.can2DiscoveryWaiting)return'NO MODULES (RETRYING)';return(d.can2DiagnosticLive?'LIVE ':'IDLE ')+found+names}
     function derive(d){d.primarySpeed=d.speedHigh??d.speed;d.boostPsi=d.boost===null?null:d.boost*.14503774;d.driveMaxBoostPsi=d.driveMaxBoost===null?null:d.driveMaxBoost*.14503774;d.tripAMaxBoostPsi=d.tripAMaxBoost===null?null:d.tripAMaxBoost*.14503774;const selector=rangeNames[d.rangeSelector],engaged=gear(d.engagedGear);d.gearDisplay=selector?(engaged!=='--'&&(selector==='D'||selector==='S')?selector+' · '+engaged:selector):engaged;d.economyDisplay=d.instantEconomy!==null?Number(d.instantEconomy).toFixed(1)+' L/100 km':(d.engineRunning&&d.fuelRate!==null?Number(d.fuelRate).toFixed(2)+' L/h':'--')}
     function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]))}
-    function dtcStateLabel(module){if(module.state===DtcModuleState.NoDtcs)return'0 DTC';if(module.state===DtcModuleState.DtcsPresent)return module.dtcCount+' DTC';if(module.state===DtcModuleState.NoResponse)return'NO RESPONSE';if(module.state===DtcModuleState.Error)return'ERROR';if(module.state===DtcModuleState.Scanning)return'SCANNING';return'NOT SCANNED'}
+    function dtcStateLabel(module){if(module.readUnsupported)return'UNSUPPORTED';if(module.state===DtcModuleState.NoDtcs)return'0 DTC';if(module.state===DtcModuleState.DtcsPresent)return module.dtcCount+' DTC';if(module.state===DtcModuleState.NoResponse)return'NO RESPONSE';if(module.state===DtcModuleState.Error)return'ERROR';if(module.state===DtcModuleState.Scanning)return'SCANNING';return'NOT SCANNED'}
     function dtcStateClass(state){if(state===DtcModuleState.NoDtcs)return'ok';if(state===DtcModuleState.DtcsPresent)return'warning';if(state===DtcModuleState.NoResponse||state===DtcModuleState.Error)return'failed';return''}
     function renderDtcOverview(){
       if(dtcScan.phase==='scanning'){
@@ -318,11 +320,32 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
     function updateDtcEngineWarning(rpm){const running=typeof rpm==='number'&&rpm>0;dtcEngineWarning.textContent=running?'ENGINE RUNNING — full module access may be limited':'Full scan recommended with engine OFF';dtcEngineWarning.classList.toggle('running',running)}
     document.getElementById('dtcBack').addEventListener('click',closeModuleDtcDetails);
     window.GreatScanDtc={DtcModuleState,startFullDtcScan,pollDtc,openModuleDtcDetails};
-    async function poll(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw 0;const d=await response.json();derive(d);outputs.forEach(el=>show(el,d[el.dataset.key]));updateSteeringGraphic(d.steeringAngle);updateDimming(d.cornerLampDim);updateDtcEngineWarning(d.rpm);const c2=can2Label(d);can2ref.textContent=c2;can2ref.className=d.can2DiagnosticLive?'online':'';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent=c2;el.className='can2-copy '+(d.can2DiagnosticLive?'online':'')});connectionNotice.hidden=true;link.textContent=(d.can1Traffic||d.can2Traffic)?'CAN LIVE':'NO CAN DATA';link.className=(d.can1Traffic||d.can2Traffic)?'link online':'link';bus.textContent='CAN1 '+(d.can1Traffic?'LIVE':'IDLE')+' | CAN2 '+c2}catch(error){outputs.forEach(el=>{if(el.dataset.key.startsWith('century'))show(el,null)});connectionNotice.hidden=false;link.textContent='WAITING';link.className='link';can2ref.textContent='--';can2ref.className='';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent='--';el.className='can2-copy'})}}
+    async function poll(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw 0;const d=await response.json();derive(d);outputs.forEach(el=>show(el,d[el.dataset.key]));updateSteeringGraphic(d.steeringAngle);updateDimming(d.cornerLampDim);updateDtcEngineWarning(d.rpm);const c2=can2Label(d);can2ref.textContent=c2;can2ref.className=d.can2DiagnosticLive?'online':'';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent=c2;el.className='can2-copy '+(d.can2DiagnosticLive?'online':'')});connectionNotice.hidden=true;link.textContent=(d.can1Traffic||d.can2Traffic)?'CAN LIVE':'NO CAN DATA';link.className=(d.can1Traffic||d.can2Traffic)?'link online':'link';bus.textContent='CAN1 '+(d.can1Traffic?'LIVE':'IDLE')+' | CAN2 '+c2}catch(error){connectionNotice.hidden=false;link.textContent='WAITING';link.className='link';can2ref.textContent='--';can2ref.className='';document.querySelectorAll('.can2-copy').forEach(el=>{el.textContent='--';el.className='can2-copy'})}}
     document.querySelectorAll('#tabs button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('#tabs button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.page').forEach(page=>page.classList.toggle('active',page.id===button.dataset.page));if(button.dataset.page==='dtc')pollDtc()}));
     document.querySelectorAll('.trip-switch button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.trip-switch button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.trip-pane').forEach(pane=>pane.classList.toggle('active',pane.id===button.dataset.trip))}));
     const reset=document.getElementById('resetTrip');let resetTimer=null;function cancelReset(){if(resetTimer)clearTimeout(resetTimer);resetTimer=null;reset.classList.remove('holding')}function startReset(event){event.preventDefault();cancelReset();reset.classList.add('holding');resetTimer=setTimeout(async()=>{resetTimer=null;try{const response=await fetch('/api/trip/reset',{method:'POST'});if(!response.ok)throw 0;reset.textContent='TRIP A RESET';poll()}catch(error){reset.textContent='RESET FAILED'}reset.classList.remove('holding');setTimeout(()=>reset.textContent='HOLD TO RESET TRIP A',1500)},1200)}reset.addEventListener('pointerdown',startReset);['pointerup','pointercancel','pointerleave'].forEach(name=>reset.addEventListener(name,cancelReset));
-    renderDtcOverview();poll();pollDtc();setInterval(poll,500);setInterval(()=>{if(dtcScan.phase==='scanning')pollDtc()},650);
+    let obdScanActive=false,obdPollBusy=false;
+    const obdMessage=document.getElementById('obdDtcMessage'),obdResults=document.getElementById('obdDtcResults');
+    async function pollObdDtc(){
+      if(obdPollBusy)return;obdPollBusy=true;
+      const hex=value=>'0x'+Number(value).toString(16).toUpperCase().padStart(2,'0');
+      try{
+        const response=await fetch('/api/dtc/obd/status',{cache:'no-store'});if(!response.ok)throw Error('OBD backend unavailable');
+        const data=await response.json();obdScanActive=data.phase==='scanning';
+        obdMessage.textContent=`${data.phase||'notScanned'} · ${data.completedModes||0}/3 modes · log overwritten frames: ${data.traceDroppedFrames||0}`;
+        document.getElementById('startObdDtc').disabled=obdScanActive;
+        obdResults.innerHTML=(data.modules||[]).map(module=>`<details><summary>${escapeHtml(module.moduleName)} · ${escapeHtml(module.responseId)}</summary>${(module.results||[]).map(result=>`<article class="dtc-record"><h3>${escapeHtml(result.category)} · ${escapeHtml(result.state)}</h3><p>${escapeHtml((result.codes||[]).join(', ')||(result.state==='noDtcs'?'No codes reported':'No valid code list'))}</p>${result.negativeResponseCode?`<p>NRC ${hex(result.negativeResponseCode)}: ${escapeHtml(result.negativeResponseName)}</p>`:''}<p style="overflow-wrap:anywhere">Raw: ${escapeHtml(result.rawResponse||'No complete response')}</p></article>`).join('')}</details>`).join('');
+      }catch(error){obdMessage.textContent='Unable to read OBD scan status; retry or check connection.'}finally{obdPollBusy=false}
+    }
+    document.getElementById('startObdDtc').addEventListener('click',async()=>{
+      try{const response=await fetch('/api/dtc/obd/scan',{method:'POST'});if(!response.ok)throw Error('Busy or CAN1 unavailable');obdScanActive=true;await pollObdDtc()}
+      catch(error){obdMessage.textContent='Scan not started: another scan/export is active, CAN1 is unavailable, or connection failed.'}
+    });
+    document.getElementById('cancelDtc').addEventListener('click',async()=>{
+      try{const response=await fetch('/api/dtc/cancel',{method:'POST'});if(!response.ok)throw Error('Cancel failed');await pollObdDtc();await pollDtc()}
+      catch(error){obdMessage.textContent='Stop request failed; check connection.'}
+    });
+    renderDtcOverview();poll();pollDtc();pollObdDtc();setInterval(poll,500);setInterval(()=>{if(dtcScan.phase==='scanning')pollDtc();if(obdScanActive)pollObdDtc()},650);
   </script>
 </body>
 </html>
@@ -334,9 +357,14 @@ bool WebDashboard::begin(
     const ActionHandler resetTripAHandler,
     const StatusProvider dtcStatusProvider,
     const ActionHandler startDtcScanHandler,
-    const StatusProvider savedDtcProvider)
+    const StatusProvider savedDtcProvider,
+    const StatusProvider obdStatusProvider,
+    const ActionHandler startObdHandler,
+    const ActionHandler cancelDiagnosticHandler,
+    const StatusProvider diagnosticTraceProvider)
 {
-    if (!statusProvider || !resetTripAHandler || !dtcStatusProvider || !startDtcScanHandler || !savedDtcProvider)
+    if (!statusProvider || !resetTripAHandler || !dtcStatusProvider || !startDtcScanHandler || !savedDtcProvider ||
+        !obdStatusProvider || !startObdHandler || !cancelDiagnosticHandler || !diagnosticTraceProvider)
     {
         return false;
     }
@@ -345,6 +373,10 @@ bool WebDashboard::begin(
     dtcStatusProvider_ = dtcStatusProvider;
     startDtcScanHandler_ = startDtcScanHandler;
     savedDtcProvider_ = savedDtcProvider;
+    obdStatusProvider_ = obdStatusProvider;
+    startObdHandler_ = startObdHandler;
+    cancelDiagnosticHandler_ = cancelDiagnosticHandler;
+    diagnosticTraceProvider_ = diagnosticTraceProvider;
 
     WiFi.mode(WIFI_AP);
     const IPAddress address(ProjectConfig::kApIpA, ProjectConfig::kApIpB, ProjectConfig::kApIpC, ProjectConfig::kApIpD);
@@ -403,6 +435,25 @@ bool WebDashboard::begin(
             server_.send(202, "application/json", "{\"accepted\":true}");
         else
             server_.send(409, "application/json", "{\"accepted\":false,\"message\":\"A DTC scan is already running\"}");
+    });
+    server_.on("/api/dtc/obd/status", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
+        server_.send(200, "application/json", obdStatusProvider_());
+    });
+    server_.on("/api/dtc/obd/scan", HTTP_POST, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
+        const bool accepted = startObdHandler_();
+        server_.send(accepted ? 202 : 409, "application/json", accepted ? "{\"accepted\":true}" : "{\"accepted\":false}");
+    });
+    server_.on("/api/dtc/cancel", HTTP_POST, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
+        cancelDiagnosticHandler_();
+        server_.send(200, "application/json", "{\"stopped\":true}");
+    });
+    server_.on("/api/dtc/trace.csv", HTTP_GET, [this]() {
+        server_.sendHeader("Cache-Control", "no-store");
+        server_.sendHeader("Content-Disposition", "attachment; filename=greatscan-dtc-trace.csv");
+        server_.send(200, "text/csv", diagnosticTraceProvider_());
     });
     server_.onNotFound([this]() { server_.send(404, "text/plain", "Not found"); });
     server_.begin();

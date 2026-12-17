@@ -118,9 +118,11 @@ bool decodeMode01(
     }
 
     const float ambient = metricFresh(output.baroKpa, nowMs, 7000) ? output.baroKpa.value : 101.3f;
-    if (metricFresh(output.mapKpa, nowMs, 2500))
+    if ((pid == 0x0B || pid == 0x33) && metricFresh(output.mapKpa, nowMs, 2500))
     {
-        updateMetric(output.boostKpa, output.mapKpa.value > ambient ? output.mapKpa.value - ambient : 0.0f, nowMs);
+        // Boost is only as recent as the pressure sample, even if BARO or an
+        // unrelated PID arrives later. Never freshen a held MAP reading.
+        updateMetric(output.boostKpa, output.mapKpa.value > ambient ? output.mapKpa.value - ambient : 0.0f, output.mapKpa.updatedMs);
     }
     return true;
 }

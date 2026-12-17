@@ -1,0 +1,7 @@
+code,description
+B1319:11,Brake shift interlock output: short to ground
+B1319:15,Brake shift interlock output: short to supply or open circuit
+C0031:01,Left front wheel speed sensor: electrical fault
+C0031:07,Left front wheel speed sensor: mechanical fault
+U3000:41,Control module: checksum fault
+U3000:49,Control module: internal electronics fault

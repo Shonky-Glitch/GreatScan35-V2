@@ -18,9 +18,7 @@ additional readings; there are no numbered subpages or next/previous buttons.
   economy is shown below, with L/h at low speed.
 - **Engine:** load, MAP, barometric pressure, MAF, throttle, intake/intercooler
   temperature, runtime, module voltage, coolant, RPM and boost.
-- **Battery:** Century voltage/current/SOC/temperature/connection plus starter
-  voltage/SOC/current/temperature and PCM voltage. Negative Century amps indicate
-  discharge.
+- **Battery:** starter voltage, state of charge, current and temperature.
 - **Fuel/DPF:** fuel rate/level/remaining, actual/desired rail pressure, fuel
   temperature, DPF soot load, both EGTs, commanded EGR and EGR error.
 - **Trans:** engaged/commanded gear, range and sport/manual selector inputs,
@@ -33,7 +31,7 @@ additional readings; there are no numbered subpages or next/previous buttons.
 - **Reference:** all duplicate PCM/TCM reference readings from the web dashboard.
 - **This Drive:** current-drive totals and peaks, automatically restarted with
   the engine-running transition, independently of Trip A and Trip B.
-- **Link:** CAN2/IPC status, Century connection, dimmer and GWM/IPC presence.
+- **Link:** CAN2/IPC status, dimmer and GWM/IPC presence.
 
 To reset the selected trip, tap its reset control, then hold the confirmation
 for two seconds. The other trip and This Drive are kept. Trip A and B are saved
@@ -74,7 +72,7 @@ pio run -d display -t upload --upload-port COM9
 Confirm the actual ports. Both units need the matching protocol-v2 firmware.
 `ProjectConfig::kEnablePhoneDashboard` is false, pausing phone Wi-Fi/web service.
 Set it true to restore the existing phone app alongside the display link.
-The ignored `include/greatscan_local.h` remains necessary for Century pairing.
+The Century monitor is disabled and its gauges are removed because that battery is no longer installed.
 
 ## Transport and verification
 

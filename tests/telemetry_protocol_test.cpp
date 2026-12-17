@@ -54,5 +54,32 @@ int main() {
  Response response;response.boot=42;response.sequence=1;response.rawLength=256;response.raw[255]=0x8f;response.available=1;
  DisplayControl::Receiver replies;assert(deliver(replies,response,10));assert(replies.packet().raw[255]==0x8f);
  ++response.sequence;response.rawLength=257;assert(!deliver(replies,response,20));
+ // New OBD actions preserve the packed request/response sizes and old Ford IDs.
+ request.action=QueryObd;request.saved=0;
+ for(unsigned selection=0;selection<24;++selection) {
+  request.module=selection;DisplayControl::seal(request);assert(DisplayControl::decode(&request,sizeof(request),decoded));
+ }
+ request.module=24;DisplayControl::seal(request);assert(!DisplayControl::decode(&request,sizeof(request),decoded));
+ request.module=0;request.saved=1;DisplayControl::seal(request);assert(!DisplayControl::decode(&request,sizeof(request),decoded));
+ request.saved=0;request.action=StartObdScan;DisplayControl::seal(request);assert(DisplayControl::decode(&request,sizeof(request),decoded));
+ request.action=CancelScan;DisplayControl::seal(request);assert(DisplayControl::decode(&request,sizeof(request),decoded));
+ request.module=1;DisplayControl::seal(request);assert(!DisplayControl::decode(&request,sizeof(request),decoded));
+ response={};response.action=QueryObd;response.module=23;response.phase=3;response.completed=3;
+ response.modules[7].state=uint8_t(ObdDtc::State::Cancelled);response.modules[7].count=127;response.rawLength=256;
+ assert(validPayload(response));response.modules[7].count=128;assert(!validPayload(response));
+ response.modules[7].count=0;response.modules[7].error=1;assert(!validPayload(response));
+ response.modules[7].error=0;response.module=24;assert(!validPayload(response));
+ request={};request.targetBoot=42;request.clientBoot=7;request.id=3;
+ request.action=ApplyFuel;request.module=2000&255;request.saved=2000>>8;DisplayControl::seal(request);
+ assert(sizeof(Request)==24 && DisplayControl::decode(&request,sizeof(request),decoded));
+ assert(decoded.module==208 && decoded.saved==7);
+ request.module=49;request.saved=0;DisplayControl::seal(request);assert(!DisplayControl::decode(&request,sizeof(request),decoded));
+ request.action=QueryFuel;request.module=0;DisplayControl::seal(request);assert(DisplayControl::decode(&request,sizeof(request),decoded));
+ request.saved=2;DisplayControl::seal(request);assert(!DisplayControl::decode(&request,sizeof(request),decoded));
+ response={};response.action=ApplyFuel;response.module=208;response.saved=7;
+ FuelCalibration::State fuel;fuel.factor=1.05f;fuel.tracking=1;fuelSnapshot(fuel,response);assert(validPayload(response));
+ FuelCalibration::State extracted;assert(fuelState(response,extracted) && extracted.factor==1.05f);
+ response.rawLength=0;assert(!validPayload(response));
+ response={};response.modules[0].error=8;assert(validPayload(response));response.modules[0].error=9;assert(!validPayload(response));
  puts("Telemetry/control tests passed: fragments, corruption, stale data, ordering, restart, wrap and action retry deduplication.");
 }

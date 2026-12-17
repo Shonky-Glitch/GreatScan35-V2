@@ -7,7 +7,7 @@
 namespace Telemetry {
 constexpr uint32_t Magic=0x4753544d;
 constexpr uint8_t Version=2, Channel=1;
-constexpr uint32_t IntervalMs=200, TimeoutMs=2000;
+constexpr uint32_t IntervalMs=100, TimeoutMs=2000;
 enum Field : uint8_t {
     Speed, Rpm, BoostPsi, Gear, Selector, Coolant, FuelRemaining, Atf,
     Odometer, FuelRate, Load, EgtPre, EgtPost, Dpf, StarterVoltage, StarterSoc,
@@ -26,7 +26,11 @@ enum Field : uint8_t {
     TripBPeakBoost, TripBPeakPre, TripBPeakPost, TripBPeakCoolant, TripBPeakRail, TripBMovingSeconds,
     PcmHighSpeed, Count
 };
-enum Flag : uint8_t { EngineRunning=1, Can1Traffic=2, Can2Traffic=4, CenturyConnected=8, Dimmed=16 };
+// Keep the retired battery's wire IDs stable for existing firmware and saved layouts.
+constexpr bool isCenturyField(Field field) {
+    return field==AuxVoltage || field==AuxCurrent || field==AuxTemp || field==AuxSoc || field==CenturyState;
+}
+enum Flag : uint8_t { EngineRunning=1, Can1Traffic=2, Can2Traffic=4, CenturyConnected=8, Dimmed=16, GenericObdMode=32 };
 struct Packet {
     uint32_t boot=0, sequence=0;
     uint8_t flags=0;

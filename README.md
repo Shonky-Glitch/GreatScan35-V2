@@ -8,6 +8,17 @@ This branch adds the ESP-NOW touchscreen dashboard in [`display/`](display/READM
 with scrolling tabs, all existing gauges and DTC features, and independent
 persistent Trip A/B. Phone service is paused by default; its source is retained.
 
+The 1024 x 600 Waveshare 5B application is in [`display5/`](display5/README.md).
+It provides all dashboard views, Trip A/B controls, steering and read-only
+DTC views over the same ESP-NOW link, with rounded coloured gauge readings
+and fixed left/right page buttons around the current page label.
+Its ten-page navigation starts on DIAL GAUGE, with eight selectable gauge positions across two swipe panels and colour-banded needle dials,
+the Ford DTC view and retained VIN display. Hold a DIAL GAUGE tile to choose its reading and dial/card style; the other page layouts stay compact. The separate OBD DTC page is removed.
+MENU also offers persistent warning history, adjustable boost bands and
+full-to-full fuel calibration. The Autosport's read-only standard OBD fault
+reads, VIN reads and vehicle-mode selection remain available through USB commands; see [READ_ONLY_DTC.md](READ_ONLY_DTC.md).
+The standalone hardware/UI foundation remains in `Waveshare_5_UI_Base/`.
+
 ## V2 scope
 
 - CAN1: ESP32-S3 TWAI, GPIO 7 TX / GPIO 6 RX, fixed 500 kbit/s.
@@ -19,8 +30,8 @@ persistent Trip A/B. Phone service is paused by default; its source is retained.
 - BdyCM `726 -> 72E` remains on CAN1 behind its proven `7DF / 22 C104` access sequence and default session `10 01`. Confirmed battery DIDs `4028`-`402B` provide state of charge, temperature, voltage, and current.
 - At most one outstanding diagnostic request on each CAN bus.
 - The Diagnostics page performs a one-shot, read-only DTC scan over the fixed 14-module Decoding 2000 PX2 access profile. It sends only the captured physical UDS request `19 02 8F`, reuses only the confirmed BdyCM/GWM/IPC sessions above, and reports positive replies, negative replies, malformed replies, and no-response results separately.
-- DTC results retain the raw three-byte DTC plus status byte. Standard DTC codes and confirmed/pending status bits are formatted locally; descriptions remain unavailable rather than being guessed.
-- Due requests are scheduled round-robin on each bus, with fast driving values and slower reference values assigned different polling periods.
+- DTC results retain the raw three-byte DTC plus status byte. Standard codes and confirmed/pending status bits are formatted locally. Flash-resident Ford/generic references include exact failure-type descriptions where available; unknown entries show `Description unavailable`. See [description sources and coverage](data/README.md).
+- Boost/MAP has priority when its 100 ms poll is due; background readings retain their per-bus round-robin order and get a turn between priority polls under load. ESP-NOW gauge snapshots are sent every 100 ms. Existing request timeouts and session/diagnostic work can extend the actual boost interval.
 - Bounded, timeout-protected ISO-TP reassembly.
 - Functional discovery recognizes both ISO-TP single and first frames and sends physical flow control for multi-frame positive responses.
 - Only confirmed, scaled gauges from Decoding 2000's availability catalogue are polled. The former PCM raw test DIDs remain removed. FCIM blower-speed DID `9938` and heater/blend-door DID `9B03` are intentionally excluded.
@@ -43,51 +54,14 @@ persistent Trip A/B. Phone service is paused by default; its source is retained.
 - Automatic or unrestricted DID sweeps.
 - BMW and Toyota manufacturer diagnostics.
 
-## Century Lithium Pro Bluetooth monitor
+## Removed Century auxiliary battery
 
-The Vehicle tab includes a separate C12-100XLi+ auxiliary-battery section with
-voltage, current, temperature, charge percentage and connection status. The existing
-Ford starter-battery gauges are independent of this monitor. The Android WebView
-app displays the same updated dashboard without an APK change.
-
-Copy `include/greatscan_local.example.h` to the Git-ignored
-`include/greatscan_local.h` and set the battery address and address type there.
-An empty address (or missing local header) disables BLE startup. The tested
-battery's settings remain in the local header on the original development PC.
-Close/disconnect the Century phone
-app and nRF Connect before using GreatScan with the battery.
-
-The BLE worker connects in the background, enumerates the battery's services and
-characteristics as Android does, subscribes to FFE1 under FFE0, and
-sends the captured live-data request once per second. Failed connections retry
-after 15 seconds; no valid live replies for 15 seconds triggers a reconnect.
-All four measurements expire after 5 seconds without valid live replies.
-Disconnects clear all values immediately. BLE operations do
-not run in the CAN/dashboard loop.
-
-CRC-16/MODBUS validates the 55-byte live responses. Voltage uses the observed
-little-endian millivolt field at offsets 15–16, consistent with the Century app.
-Charge percentage uses byte 33 of the live packet, matching the app's Basic Info
-screen. The standard 180F/2A19 characteristic remains at 100% under load even when
-the app shows less, so it is not used. Current is signed 32-bit little-endian milliamps
-at offsets 17–20; negative is discharge. Four simultaneous app-screen/packet
-matches verified -1.168 A, -1.202 A, -15.328 A and -92.638 A during microwave testing.
-Temperature bytes at offsets 49–52 tracked the app from 22 to 23 degrees C.
-The temperature gauge is available only when all four agree and the byte is
-below 128: individual sensor/aggregation roles and sub-zero encoding remain
-unverified. Positive current is decoded but has not been compared with a charging
-test. Individual cell voltages remain excluded.
-Only the captured live-data request and notification subscriptions are written;
-the monitor does not replay the app's clock-setting or other configuration commands.
-
-The host protocol tests replay all 74 original complete captured responses and
-five app-verified current/temperature samples, and cover current sign, temperature validity,
-CRC corruption, notification fragmentation, resynchronisation and expiry. Firmware
-build and host tests do not establish hardware compatibility on their own.
-The first COM8 board test received CRC-valid live replies (13.25 V, 0.000 A,
-22 C and 95% SOC). Full GATT enumeration resolved the initial UUID-specific
-discovery failure. Reconnect behaviour, dashboard viewing and Wi-Fi/CAN
-coexistence under vehicle traffic still require hardware testing.
+The Century battery is no longer installed. Its Bluetooth monitor is disabled
+with `ProjectConfig::kEnableCenturyMonitor = false` to prevent searches for the
+absent battery from interrupting the ESP-NOW screen link. Century gauges,
+connection indicators and charge warnings are removed from the dashboards.
+The car's starter-battery voltage, charge, current and temperature remain.
+Legacy telemetry IDs and saved-settings slots are retained for compatibility.
 
 ## First build
 
@@ -102,3 +76,7 @@ From a shell with `g++` available:
 ```sh
 ./run_native_tests.sh
 ```
+
+## VIN read on the 5B
+
+Tap READ VIN below the Ford DTC list with ignition on. The standard CAN1 OBD 09 02 request works in either selected profile where the vehicle supports it. The full returned VIN appears on the Link page as VIN / LAST READ. Fault scans and VIN reads are serialized. The last VIN is held in RAM, cleared on a new read/profile change/reboot, and hidden during link loss; re-read when connecting another vehicle. Saved Ford fault scans are not associated with this VIN. USB `vin read` and `vin status` offer the same function. See [read-only diagnostics](READ_ONLY_DTC.md) and [5B controls](display5/README.md).

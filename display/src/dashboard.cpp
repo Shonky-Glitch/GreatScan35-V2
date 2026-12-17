@@ -33,7 +33,7 @@ uint8_t current=0;
 String oldValues[24],oldFooter,oldStatus;
 int brightness=-1;
 const char* names[]={"DRIVE","TRIP","ENGINE","BATTERY","FUEL/DPF","TRANS","VEHICLE","DTC","STEERING","REFERENCE","THIS DRIVE","LINK"};
-const uint8_t tileCounts[]={6,12,12,12,12,12,12,0,0,12,12,6};
+const uint8_t tileCounts[]={6,12,12,4,12,12,12,0,0,12,12,5};
 struct Tile { Field field; const char* label; const char* unit; uint8_t decimals; };
 const Tile drive[]={
  {Speed,"SPEED","km/h",0},{Rpm,"ENGINE","rpm",0},{BoostPsi,"BOOST","psi",1},
@@ -50,10 +50,8 @@ const Tile engine[]={
  {ChargeAir,"INTERCOOLER AIR","deg C",1},{EngineSeconds,"ENGINE RUNTIME","hours : minutes",0},{ModuleVoltage,"MODULE VOLTAGE","volts",2},
  {Coolant,"COOLANT","deg C",1},{Rpm,"ENGINE","rpm",0},{BoostPsi,"BOOST","psi",1}};
 const Tile battery[]={
- {AuxVoltage,"CENTURY","volts",2},{AuxCurrent,"CENTURY CURRENT","amps",3},{AuxSoc,"CENTURY CHARGE","%",0},
- {AuxTemp,"CENTURY TEMP","deg C",0},{StarterVoltage,"STARTER","volts",2},{StarterSoc,"STARTER CHARGE","%",0},
  {StarterVoltage,"STARTER VOLTAGE","volts",2},{StarterSoc,"STARTER CHARGE","%",0},{StarterCurrent,"STARTER CURRENT","amps",1},
- {StarterTemp,"STARTER TEMP","deg C",1},{ModuleVoltage,"PCM VOLTAGE","volts",2},{CenturyState,"CENTURY LINK","Bluetooth",0}};
+ {StarterTemp,"STARTER TEMP","deg C",1}};
 const Tile fuel[]={
  {FuelRate,"FUEL RATE","L/h",2},{FuelLevel,"FUEL LEVEL","%",1},{FuelRemaining,"FUEL LEFT","litres / 80 L tank",1},
  {Rail,"ACTUAL RAIL","MPa",2},{DesiredRail,"DESIRED RAIL","MPa",2},{FuelTemp,"FUEL TEMP","deg C",1},
@@ -75,7 +73,7 @@ const Tile reference[]={
  {PcmFuelRate,"PCM F45E","fuel L/h",2},{TcmHighSpeed,"TCM 1505","high-res km/h",1},{TcmRpm,"TCM F40C","rpm",0},
  {TcmSpeed,"TCM F40D","speed km/h",0},{StandardSpeed,"PID 0D","speed km/h",0},{Ambient,"PID 46","ambient deg C",1}};
 const Tile linkTiles[]={
- {Can2State,"CAN2 / IPC","diagnostic status",0},{CenturyState,"CENTURY LINK","Bluetooth",0},{Dimmer,"AUTO DIMMER","day / night",0},
+ {Can2State,"CAN2 / IPC","diagnostic status",0},{Dimmer,"AUTO DIMMER","day / night",0},
  {Speed,"VEHICLE SPEED","km/h",1},{Rpm,"ENGINE","rpm",0},{Odometer,"ODOMETER","km",1}};
 String number(const Packet& p,Field f,bool live,unsigned d=0) { return live && has(p,f) ? String(p.values[f],d):"--"; }
 String selector(float v) {
@@ -94,11 +92,6 @@ String formatted(const Packet& p,const Tile& t,bool live) {
  if(t.field==ShiftInput) { switch(int(v)) { case 458752:return "D";case 196608:return "S";case 65536:return "S-";case 131072:return "S+";default:return "--"; } }
  if(t.field==Dimmer) return v==1?"NIGHT":"DAY";
  if(t.field==Can2State) { const int flags=int(v);return !(flags&1)?"FAILED":flags&2?"SEARCH":flags&4?"RETRY":flags&32?"LIVE":"IDLE"; }
- if(t.field==CenturyState) {
-  const char* state[]={"OFF","CONNECT","DISCOVER","LIVE","RETRY","ERROR"};
-  if(int(v)==3 && !(p.flags&CenturyConnected)) return "STALE";
-  return int(v)>=0 && int(v)<6?state[int(v)]:"--";
- }
  if(t.field==TripBSeconds || t.field==TripBMovingSeconds || t.field==DriveSeconds || t.field==TripSeconds || t.field==DriveMovingSeconds || t.field==TripMovingSeconds || t.field==EngineSeconds) {
   const uint32_t m=uint32_t(fmaxf(0,fminf(v,4.0e9f))/60); char text[24];snprintf(text,sizeof(text),"%lu:%02lu",(unsigned long)(m/60),(unsigned long)(m%60));return text;
  }
@@ -299,7 +292,7 @@ void tick(const Packet& p,bool live) {
  if(!live) footer="Waiting for Autosport telemetry...";
  else if(current==0) footer="GEAR "+formatted(p,Tile{Gear,"","",0},live)+"    ODO "+number(p,Odometer,live,1)+" km";
  else if(current==1) footer=resetSent?DisplayLink::message():has(p,InstantEconomy)?"NOW "+number(p,InstantEconomy,live,1)+" L/100 km":"NOW "+number(p,FuelRate,live,2)+" L/h";
- else if(current==3) footer="Century: negative amps = discharging";
+ else if(current==3) footer="Starter battery";
  else if(current==8) footer="PSCM 3302 / steering-wheel angle";
  else if(current==11) {
   int flags=has(p,Can2State)?int(p.values[Can2State]):0;

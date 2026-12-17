@@ -55,6 +55,7 @@ assert.equal(evaluate('dtcStatusText({statusByte:4},0xCA)'),'0x04');
 assert.match(evaluate('dtcStatusText({statusByte:4},0xFF)'),/pendingDTC/);
 assert.equal(evaluate("dtcStateLabel({state:'noResponse',dtcCount:0})"),'NO RESPONSE');
 assert.equal(evaluate("dtcStateLabel({state:'error',dtcCount:0})"),'ERROR');
+assert.equal(evaluate("dtcStateLabel({state:'error',readUnsupported:true,dtcCount:0})"),'UNSUPPORTED');
 await elements.get('viewSavedDtc').handlers.click();
 assert.equal(evaluate('dtcScan.sessionId'),'saved');
 evaluate("openModuleDtcDetails('BdyCM')");

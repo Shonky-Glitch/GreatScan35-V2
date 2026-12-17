@@ -16,14 +16,17 @@
 #include "../core/dtc.h"
 #include "../core/dtc_database.h"
 #include "../core/dtc_baseline.h"
+#include "../core/obd_dtc.h"
+#include "../core/diagnostic_trace.h"
 #include "../core/functional_discovery.h"
 #include "../core/isotp.h"
 #include "../core/protocol_types.h"
+#include "../core/poll_scheduler.h"
 #include "../core/trip_computer.h"
+#include "../core/fuel_calibration.h"
 #include "../network/web_dashboard.h"
 #include "../network/espnow_telemetry.h"
 #include "../battery/century_monitor.h"
-#include "../core/century_protocol.h"
 
 namespace
 {
@@ -68,6 +71,7 @@ struct PollItem
     uint16_t code;
     uint32_t periodMs;
     int8_t requiredSession;
+    bool priority;
     uint32_t lastRequestMs = 0;
 
     PollItem(
@@ -75,12 +79,14 @@ struct PollItem
         const ModuleRoute& moduleRoute,
         const uint16_t requestCode,
         const uint32_t requestPeriodMs,
-        const int8_t sessionIndex)
+        const int8_t sessionIndex,
+        const bool prioritize = false)
         : kind(requestKind),
           route(moduleRoute),
           code(requestCode),
           periodMs(requestPeriodMs),
-          requiredSession(sessionIndex)
+          requiredSession(sessionIndex),
+          priority(prioritize)
     {
     }
 };
@@ -122,6 +128,9 @@ enum class DtcModuleError : uint8_t
     TransmitFailed,
     AccessTimeout,
     ResponsePendingTimeout,
+    TransportTimeout,
+    Overflow,
+    Cancelled,
 };
 
 struct DtcModuleResult
@@ -159,7 +168,7 @@ SessionState sessions[] = {
 PollItem pollItems[] = {
     {RequestKind::Mode01, FordRoutes::Pcm, 0x0C, 250, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x0D, 1000, -1},
-    {RequestKind::Mode01, FordRoutes::Pcm, 0x0B, 300, -1},
+    {RequestKind::Mode01, FordRoutes::Pcm, 0x0B, ProjectConfig::kBoostPollMs, -1, true},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x05, 1500, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x04, 1200, -1},
     {RequestKind::Mode01, FordRoutes::Pcm, 0x0F, 2500, -1},
@@ -220,18 +229,31 @@ BusState buses[2];
 PendingRequest pending[2];
 IsoTpReassembler isoTp[2];
 LiveData liveData;
+VehicleProfile::Mode vehicleMode = VehicleProfile::Ranger;
+bool can2SpiReady = false;
 WebDashboard dashboard;
 TripComputer tripComputer;
+FuelCalibration::Meter fuelCalibration;
+bool fuelCalibrationDirty=false;
+uint32_t lastFuelTickMs=0;
 Preferences tripPreferences;
 uint32_t can2ReceivedFrameCount = 0;
 uint32_t lastCan2CountLogMs = 0;
 uint32_t lastTripSaveMs = 0;
-size_t nextPollCursor[2] = {};
+PollScheduler pollSchedulers[2];
 bool tripPreferencesReady = false;
 bool lastTripEngineRunning = false;
 DtcModuleResult dtcResults[FordPx2Profile::ModuleCount];
 DtcScanState dtcScan;
+ObdDtc::Reader obdReader;
+ObdVin::Reader vinReader;
+DiagnosticTrace diagnosticTrace;
+const char* diagnosticTraceKind = "none";
+bool diagnosticExportActive = false;
+uint32_t diagnosticResumeMs = 0;
+bool diagnosticCooldown = false;
 DtcScanContext dtcContext;
+DtcScanContext obdContext;
 const char* dtcSaveMessage = "No completed scan to save";
 bool dtcSavePending = false;
 void saveDtcBaseline();
@@ -244,6 +266,27 @@ struct StoredTripA
     uint32_t magic = kStoredTripMagic;
     TripAccumulator trip{};
 };
+struct StoredFuelCalibration {
+    uint32_t magic=0x47534643;
+    FuelCalibration::State state;
+    uint32_t checksum=0;
+};
+bool saveFuelCalibration(const FuelCalibration::State& state) {
+    if(!FuelCalibration::valid(state)) return false;
+    Preferences preferences;if(!preferences.begin("greatscan-fuel",false)) return false;
+    StoredFuelCalibration stored;stored.state=state;
+    stored.checksum=Telemetry::crc32(&stored,offsetof(StoredFuelCalibration,checksum));
+    const bool saved=preferences.putBytes("calibration",&stored,sizeof(stored))==sizeof(stored);
+    preferences.end();return saved;
+}
+void loadFuelCalibration() {
+    Preferences preferences;if(!preferences.begin("greatscan-fuel",false)) return;
+    StoredFuelCalibration stored;
+    if(preferences.getBytesLength("calibration")==sizeof(stored) && preferences.getBytes("calibration",&stored,sizeof(stored))==sizeof(stored) &&
+       stored.magic==0x47534643 && stored.checksum==Telemetry::crc32(&stored,offsetof(StoredFuelCalibration,checksum))) fuelCalibration.restore(stored.state);
+    preferences.end();
+    Serial.printf("[FUEL] correction=%.3fx tracking=%u raw_since_full=%.2f L\n",fuelCalibration.state().factor,fuelCalibration.state().tracking,fuelCalibration.state().rawSinceFullL);
+}
 
 enum class Can2DiscoveryPhase : uint8_t
 {
@@ -335,6 +378,7 @@ void finishCurrentDtcModule(
     {
         dtcScan.phase = DtcScanPhase::Complete;
         dtcSavePending = true;
+        diagnosticTrace.stop();
         Serial.println("[DTC READ] fixed 14-module PX2 scan complete");
         return;
     }
@@ -343,9 +387,31 @@ void finishCurrentDtcModule(
     dtcScan.currentStartedMs = nowMs;
 }
 
+void captureDiagnosticContext(DtcScanContext& context)
+{
+    context = {};
+    context.startedMs = millis();
+    std::snprintf(context.sessionId, sizeof(context.sessionId), "%08lx%08lx%08lx%08lx",
+        static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()),
+        static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
+    const time_t wallTime = time(nullptr);
+    context.epochSeconds = wallTime >= 1577836800 ? wallTime : 0;
+    context.rpmAvailable = metricFresh(liveData.rpm, millis(), ProjectConfig::kLiveMetricStaleMs);
+    context.rpm = liveData.rpm.value;
+    context.odometerAvailable = metricFresh(liveData.odometerKm, millis(), ProjectConfig::kSlowMetricStaleMs);
+    context.odometerKm = liveData.odometerKm.value;
+    for (size_t i = 0; i < 2; ++i) {
+        context.canStarted[i] = buses[i].started;
+        context.canLastRxMs[i] = buses[i].lastRxMs;
+        context.canTxErrors[i] = buses[i].txErrors;
+        context.canTimeouts[i] = buses[i].timeouts;
+    }
+}
+
 bool startDtcScanFromDashboard()
 {
-    if (dtcScanActive())
+    if (vehicleMode != VehicleProfile::Ranger) return false;
+    if (dtcScanActive() || obdReader.active() || vinReader.active() || diagnosticExportActive || diagnosticCooldown)
     {
         return false;
     }
@@ -354,35 +420,21 @@ bool startDtcScanFromDashboard()
     {
         dtcResults[index] = {};
     }
-    dtcContext = {};
-    dtcContext.startedMs = millis();
-    std::snprintf(dtcContext.sessionId, sizeof(dtcContext.sessionId), "%08lx%08lx%08lx%08lx",
-        static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()),
-        static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
-    const time_t wallTime = time(nullptr);
-    dtcContext.epochSeconds = wallTime >= 1577836800 ? wallTime : 0;
-    dtcContext.rpmAvailable = metricFresh(liveData.rpm, millis(), ProjectConfig::kLiveMetricStaleMs);
-    dtcContext.rpm = liveData.rpm.value;
-    dtcContext.odometerAvailable = metricFresh(liveData.odometerKm, millis(), ProjectConfig::kSlowMetricStaleMs);
-    dtcContext.odometerKm = liveData.odometerKm.value;
-    for (size_t i = 0; i < 2; ++i)
-    {
-        dtcContext.canStarted[i] = buses[i].started;
-        dtcContext.canLastRxMs[i] = buses[i].lastRxMs;
-        dtcContext.canTxErrors[i] = buses[i].txErrors;
-        dtcContext.canTimeouts[i] = buses[i].timeouts;
-    }
+    captureDiagnosticContext(dtcContext);
     dtcSaveMessage = "Scan in progress; previous baseline retained";
     dtcScan = {};
     dtcScan.phase = DtcScanPhase::Scanning;
     dtcScan.currentStartedMs = millis();
     dtcResults[0].state = DtcModuleState::Scanning;
+    diagnosticTrace.start(millis());
+    diagnosticTraceKind = "ford";
     Serial.println("[DTC READ] starting read-only PX2 scan: UDS 19 02 8F");
     return true;
 }
 
 bool sendRaw(const CanBus bus, const uint32_t canId, const uint8_t* data, const size_t length)
 {
+    if (!VehicleProfile::allowsFrame(vehicleMode,obdReader.active() || vinReader.active(),static_cast<uint8_t>(bus),canId,data,length)) return false;
     if (!data || length > 8 || !buses[busIndex(bus)].started)
     {
         return false;
@@ -418,11 +470,39 @@ bool sendRaw(const CanBus bus, const uint32_t canId, const uint8_t* data, const 
     {
         ++state.txErrors;
     }
+    diagnosticTrace.add(millis(), bus == CanBus::Can1 ? 1 : 2,
+        sent ? DiagnosticTrace::Direction::Tx : DiagnosticTrace::Direction::TxFailed, canId, data, length);
     return sent;
+}
+
+bool sendObdFrame(void*, uint32_t id, const uint8_t* data, size_t length)
+{
+    return sendRaw(CanBus::Can1, id, data, length);
+}
+
+bool startObdScan()
+{
+    if (dtcScanActive() || obdReader.active() || vinReader.active() || diagnosticExportActive || diagnosticCooldown || !buses[0].started)
+        return false;
+    if (!obdReader.start(millis())) return false;
+    captureDiagnosticContext(obdContext);
+    diagnosticTrace.start(millis());
+    diagnosticTraceKind = "obd";
+    Serial.println("[DTC OBD] queued CAN1 modes 03/07/0A; read only");
+    return true;
+}
+
+bool startVinRead()
+{
+    if (dtcScanActive() || obdReader.active() || vinReader.active() || diagnosticExportActive || diagnosticCooldown || !buses[0].started) return false;
+    if (!vinReader.start(millis())) return false;
+    diagnosticTrace.start(millis());diagnosticTraceKind="vin";
+    Serial.println("[VIN] queued read-only OBD 09 02");return true;
 }
 
 void tickBdycmWake(const uint32_t nowMs)
 {
+    if (vehicleMode != VehicleProfile::Ranger) return;
     if (!buses[0].started || bdycmWakePhase == BdycmWakePhase::Complete)
     {
         return;
@@ -545,10 +625,10 @@ bool sendReadDtc(const ConfirmedModuleAccess& module, const uint32_t nowMs)
         nowMs);
 }
 
-void sendFlowControl(const PendingRequest& request)
+bool sendFlowControl(const PendingRequest& request)
 {
     const uint8_t flowControl[8] = {0x30, 0x00, 0x00, 0, 0, 0, 0, 0};
-    sendRaw(request.route.bus, request.route.requestId, flowControl, sizeof(flowControl));
+    return sendRaw(request.route.bus, request.route.requestId, flowControl, sizeof(flowControl));
 }
 
 void clearPending(const CanBus bus)
@@ -706,6 +786,7 @@ void finishCan2Discovery(const uint32_t nowMs)
 
 void tickCan2Discovery(const uint32_t nowMs)
 {
+    if (vehicleMode != VehicleProfile::Ranger) return;
     if (!buses[1].started)
     {
         return;
@@ -1041,7 +1122,8 @@ void handleCompletedPayload(const CanBus bus, const uint8_t* payload, const size
             decodeFordDid(request.route.responseId, did, &payload[3], length - 3, nowMs, liveData);
         }
     }
-    else if (request.kind == RequestKind::ReadDtc)
+    else if (request.kind == RequestKind::ReadDtc && service == 0x59 &&
+             (length < 2 || payload[1] == DtcProtocol::kReportByStatusMask))
     {
         matched = true;
         DtcModuleResult& result = dtcResults[dtcScan.currentIndex];
@@ -1144,8 +1226,18 @@ bool handleCan2FunctionalDiscoveryFrame(
 
 void handleCanFrame(const CanBus bus, const uint32_t canId, const uint8_t* data, const size_t length, const uint32_t nowMs)
 {
+    bool diagnosticId = canId >= 0x7E8 && canId <= 0x7EF;
+    for (const auto& module : FordPx2Profile::Modules)
+        diagnosticId |= module.route.bus == bus && module.route.responseId == canId;
+    if (diagnosticId) diagnosticTrace.add(nowMs, bus == CanBus::Can1 ? 1 : 2,
+        DiagnosticTrace::Direction::Rx, canId, data, length);
+    if (bus == CanBus::Can1) {
+        obdReader.onFrame(canId, data, length, nowMs, sendObdFrame, nullptr);
+        vinReader.onFrame(canId, data, length, nowMs, sendObdFrame, nullptr);
+    }
     BusState& busState = buses[busIndex(bus)];
     busState.lastRxMs = nowMs;
+    if (vehicleMode == VehicleProfile::GenericObd) return;
 
     if (bus == CanBus::Can2 && handleCan2FunctionalDiscoveryFrame(canId, data, length, nowMs))
     {
@@ -1159,11 +1251,33 @@ void handleCanFrame(const CanBus bus, const uint32_t canId, const uint8_t* data,
     }
 
     IsoTpReassembler& assembler = isoTp[busIndex(bus)];
+    if (request.kind == RequestKind::ReadDtc && data && length)
+    {
+        const uint8_t type = data[0] >> 4;
+        const size_t offset = type == 0 ? 1 : type == 1 ? 2 : 0;
+        if (offset && length > offset) {
+            const bool positive = data[offset] == 0x59 &&
+                (length <= offset + 1 || data[offset + 1] == DtcProtocol::kReportByStatusMask);
+            const bool negative = data[offset] == 0x7F && length > offset + 1 && data[offset + 1] == 0x19;
+            if (!positive && !negative) return;
+        }
+    }
+    if (request.kind == RequestKind::ReadDtc && assembler.expire(nowMs, ProjectConfig::kIsoTpTimeoutMs))
+    {
+        finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::TransportTimeout, 0, nowMs);
+        clearPending(bus);
+        return;
+    }
     const IsoTpReassembler::Result result = assembler.ingest(canId, data, length, nowMs);
     if (result == IsoTpReassembler::Result::Started)
     {
         request.sentMs = nowMs;
-        sendFlowControl(request);
+        if (!sendFlowControl(request))
+        {
+            if (request.kind == RequestKind::ReadDtc)
+                finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::TransmitFailed, 0, nowMs);
+            clearPending(bus);
+        }
     }
     else if (result == IsoTpReassembler::Result::Continued)
     {
@@ -1173,12 +1287,19 @@ void handleCanFrame(const CanBus bus, const uint32_t canId, const uint8_t* data,
     {
         handleCompletedPayload(bus, assembler.payload(), assembler.payloadLength(), nowMs);
     }
-    else if (result == IsoTpReassembler::Result::Error)
+    else if (result == IsoTpReassembler::Result::Error || result == IsoTpReassembler::Result::Overflow)
     {
         Serial.printf("[ISOTP] Reassembly error from %s\n", request.route.name);
         if (request.kind == RequestKind::ReadDtc)
         {
-            finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::MalformedResponse, 0, nowMs);
+            const bool overflow = result == IsoTpReassembler::Result::Overflow;
+            dtcResults[dtcScan.currentIndex].report.truncated = overflow;
+            if (overflow) {
+                const uint8_t fc[8] = {0x32, 0, 0, 0, 0, 0, 0, 0};
+                sendRaw(bus, request.route.requestId, fc, sizeof(fc));
+            }
+            finishCurrentDtcModule(DtcModuleState::Error,
+                overflow ? DtcModuleError::Overflow : DtcModuleError::MalformedResponse, 0, nowMs);
         }
         clearPending(bus);
     }
@@ -1205,7 +1326,7 @@ void pollCanFrames()
         while (can2Controller.readMessage(&frame) == MCP2515::ERROR_OK)
         {
             ++can2ReceivedFrameCount;
-            if ((frame.can_id & CAN_EFF_FLAG) == 0)
+            if ((frame.can_id & (CAN_EFF_FLAG | CAN_RTR_FLAG | CAN_ERR_FLAG)) == 0)
             {
                 const uint32_t canId = frame.can_id & CAN_SFF_MASK;
                 handleCanFrame(CanBus::Can2, canId, frame.data, frame.can_dlc, nowMs);
@@ -1223,8 +1344,15 @@ void expireRequests(const uint32_t nowMs)
 {
     for (size_t index = 0; index < 2; ++index)
     {
-        isoTp[index].expire(nowMs, ProjectConfig::kIsoTpTimeoutMs);
+        const bool transportExpired = isoTp[index].expire(nowMs, ProjectConfig::kIsoTpTimeoutMs);
         PendingRequest& request = pending[index];
+        if (request.active && request.kind == RequestKind::ReadDtc && transportExpired)
+        {
+            ++buses[index].timeouts;
+            finishCurrentDtcModule(DtcModuleState::Error, DtcModuleError::TransportTimeout, 0, nowMs);
+            clearPending(index == 0 ? CanBus::Can1 : CanBus::Can2);
+            continue;
+        }
         const uint32_t requestTimeoutMs = request.responsePending
                                               ? ProjectConfig::kResponsePendingTimeoutMs
                                               : ProjectConfig::kRequestTimeoutMs;
@@ -1302,6 +1430,24 @@ void scheduleBus(const CanBus bus, const uint32_t nowMs)
         return;
     }
 
+    if (vehicleMode == VehicleProfile::GenericObd) {
+        if (bus == CanBus::Can1) {
+            obdReader.tick(nowMs,sendObdFrame,nullptr,true);
+            vinReader.tick(nowMs,sendObdFrame,nullptr,true);
+        }
+        return;
+    }
+
+    if (bus == CanBus::Can1 && (obdReader.active() || vinReader.active()))
+    {
+        // Preserve session maintenance while reserving PCM/TCM response IDs for OBD.
+        if (!bdycmAccessReady || scheduleSessionWork(bus, nowMs)) return;
+        obdReader.tick(nowMs, sendObdFrame, nullptr, true);
+        vinReader.tick(nowMs, sendObdFrame, nullptr, true);
+        return;
+    }
+    if (diagnosticCooldown) { scheduleSessionWork(bus, nowMs); return; }
+
     if (dtcScanActive())
     {
         const ConfirmedModuleAccess& module = FordPx2Profile::Modules[dtcScan.currentIndex];
@@ -1333,33 +1479,29 @@ void scheduleBus(const CanBus bus, const uint32_t nowMs)
     }
 
     constexpr size_t pollItemCount = sizeof(pollItems) / sizeof(pollItems[0]);
-    for (size_t offset = 0; offset < pollItemCount; ++offset)
-    {
-        const size_t itemIndex = (nextPollCursor[index] + offset) % pollItemCount;
-        PollItem& item = pollItems[itemIndex];
+    const size_t itemIndex = pollSchedulers[index].select(pollItemCount, [&](size_t candidate) {
+        const PollItem& item = pollItems[candidate];
         if (item.route.bus != bus)
         {
-            continue;
+            return false;
         }
         if (bus == CanBus::Can2 && !can2RouteDiscovered(item.route))
         {
-            continue;
+            return false;
         }
         if (item.requiredSession >= 0 && !sessions[item.requiredSession].active)
         {
-            continue;
+            return false;
         }
-
-        const uint32_t elapsed = item.lastRequestMs == 0 ? item.periodMs : static_cast<uint32_t>(nowMs - item.lastRequestMs);
-        if (elapsed < item.periodMs)
-        {
-            continue;
-        }
+        return PollScheduler::due(item.lastRequestMs, item.periodMs, nowMs);
+    }, [&](size_t candidate) { return pollItems[candidate].priority; });
+    if (itemIndex < pollItemCount)
+    {
+        PollItem& item = pollItems[itemIndex];
         if (sendPollItem(item, nowMs))
         {
-            nextPollCursor[index] = (itemIndex + 1U) % pollItemCount;
+            pollSchedulers[index].dispatched(itemIndex, pollItemCount, item.priority);
         }
-        return;
     }
 }
 
@@ -1391,6 +1533,7 @@ bool startCan2()
     digitalWrite(ProjectConfig::kCan2CsPin, HIGH);
     pinMode(ProjectConfig::kCan2IrqPin, INPUT_PULLUP);
     SPI.begin(ProjectConfig::kCan2SckPin, ProjectConfig::kCan2MisoPin, ProjectConfig::kCan2MosiPin, ProjectConfig::kCan2CsPin);
+    can2SpiReady = true;
 
     const MCP2515::ERROR resetResult = can2Controller.reset();
     Serial.printf("[CAN2 INIT] reset result=%d\n", static_cast<int>(resetResult));
@@ -1407,6 +1550,28 @@ bool startCan2()
 
     buses[1].started = true;
     return true;
+}
+
+void parkCan2()
+{
+    if (!can2SpiReady) {
+        pinMode(ProjectConfig::kCan2CsPin, OUTPUT); digitalWrite(ProjectConfig::kCan2CsPin, HIGH);
+        pinMode(ProjectConfig::kCan2IrqPin, INPUT_PULLUP);
+        SPI.begin(ProjectConfig::kCan2SckPin, ProjectConfig::kCan2MisoPin, ProjectConfig::kCan2MosiPin, ProjectConfig::kCan2CsPin);
+        can2SpiReady = true;
+    }
+    // Reset clears queued MCP2515 transmissions and leaves it in configuration mode.
+    const auto result=can2Controller.reset(); buses[1].started=false;
+    Serial.printf("[CAN2] Parked for Generic OBD; reset result=%d\n",static_cast<int>(result));
+}
+
+void loadVehicleMode()
+{
+    Preferences storage;
+    if (storage.begin("greatscan-mode",true)) {
+        const uint8_t stored=storage.getUChar("mode",VehicleProfile::Ranger); storage.end();
+        vehicleMode=VehicleProfile::valid(stored)?static_cast<VehicleProfile::Mode>(stored):VehicleProfile::GenericObd;
+    }
 }
 
 void appendMetricJson(String& json, const char* key, const Metric& metric, const uint32_t nowMs, const uint32_t staleMs, const uint8_t decimals)
@@ -1497,6 +1662,11 @@ void sendDisplayTelemetry(const uint32_t nowMs)
     if (uint32_t(nowMs - lastSendMs) < IntervalMs) return;
     lastSendMs = nowMs;
     Packet p;
+    if (vehicleMode == VehicleProfile::GenericObd) {
+        p.flags=GenericObdMode;
+        if (buses[0].lastRxMs && uint32_t(nowMs-buses[0].lastRxMs)<ProjectConfig::kSlowMetricStaleMs) p.flags|=Can1Traffic;
+        EspNowTelemetry::send(p); return;
+    }
     const auto sample = currentTripSample(nowMs);
     auto metric = [&](Field field, const Metric& value, uint32_t timeout, float scale=1.0f) {
         set(p, field, value.value * scale, metricFresh(value, nowMs, timeout));
@@ -1513,7 +1683,7 @@ void sendDisplayTelemetry(const uint32_t nowMs)
     metric(FuelRemaining, liveData.fuelLevelPct, slow, ProjectConfig::kTankCapacityL / 100.0f);
     metric(Atf, liveData.tcmAtfC, slow);
     metric(Odometer, liveData.odometerKm, slow);
-    set(p, FuelRate, sample.fuelRateLph, sample.fuelRateValid);
+    set(p, FuelRate, fuelCalibration.corrected(sample.fuelRateLph), sample.fuelRateValid);
     metric(Load, liveData.engineLoadPct, slow);
     metric(EgtPre, liveData.egt13C, slow);
     metric(EgtPost, liveData.egt12C, slow);
@@ -1553,24 +1723,18 @@ void sendDisplayTelemetry(const uint32_t nowMs)
     metric(PcmSpeed, liveData.pcmSpeedKph, slow);
     metric(PcmIntake, liveData.pcmIntakeAirC, slow);
     metric(PcmAmbient, liveData.pcmAmbientC, slow);
-    metric(PcmFuelRate, liveData.pcmFuelRateLph, slow);
+    metric(PcmFuelRate, liveData.pcmFuelRateLph, slow,fuelCalibration.state().factor);
     metric(TcmRpm, liveData.tcmRpm, slow);
     metric(TcmSpeed, liveData.tcmSpeedKph, slow);
     metric(StandardSpeed, liveData.speedKph, live);
     metric(PcmHighSpeed, liveData.pcmHighResolutionSpeedKph, live);
-    const auto battery = CenturyMonitor::snapshot();
-    const bool fresh = battery.connected && Century::fresh(battery.voltageValid, battery.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs);
-    set(p, AuxVoltage, battery.voltage, fresh);
-    set(p, AuxCurrent, battery.currentA, fresh);
-    set(p, AuxTemp, battery.temperatureC, fresh && battery.temperatureValid);
-    set(p, AuxSoc, battery.soc, fresh && battery.socValid);
     auto trip = [&](Field first, const TripAccumulator& value) {
-        const double economy = TripComputer::averageEconomyLPer100Km(value);
+        const double economy = fuelCalibration.corrected(TripComputer::averageEconomyLPer100Km(value));
         const double speed = TripComputer::averageSpeedKph(value);
         set(p, first, value.distanceKm);
         set(p, Field(first+1), value.elapsedMs / 1000.0);
         set(p, Field(first+2), economy, economy > 0);
-        set(p, Field(first+3), value.fuelUsedL);
+        set(p, Field(first+3), fuelCalibration.corrected(value.fuelUsedL));
         set(p, Field(first+4), economy > 0 ? p.values[FuelRemaining] * 100 / economy : 0,
             value.distanceKm >= ProjectConfig::kRangeMinimumTripDistanceKm && economy > 0 && has(p, FuelRemaining));
         set(p, Field(first+5), speed, speed >= 0);
@@ -1589,7 +1753,7 @@ void sendDisplayTelemetry(const uint32_t nowMs)
     peaks(DrivePeakBoost, tripComputer.currentDrive());
     peaks(TripPeakBoost, tripComputer.tripA());
     peaks(TripBPeakBoost, tripComputer.tripB());
-    set(p, InstantEconomy, sample.speedKph > 0 ? sample.fuelRateLph*100/sample.speedKph : 0,
+    set(p, InstantEconomy, sample.speedKph > 0 ? fuelCalibration.corrected(sample.fuelRateLph)*100/sample.speedKph : 0,
         sample.speedValid && sample.fuelRateValid && sample.speedKph >= ProjectConfig::kInstantEconomyMinimumSpeedKph);
     // Bitfield: started, discovering, retrying, GWM present, IPC present, diagnostic live.
     const bool diagnosticLive = (can2GwmPresent && can2GwmLastMatchedResponseMs && uint32_t(nowMs-can2GwmLastMatchedResponseMs)<ProjectConfig::kCan2DiscoverySilenceMs) ||
@@ -1597,11 +1761,9 @@ void sendDisplayTelemetry(const uint32_t nowMs)
     set(p, Can2State, (buses[1].started ? 1:0) | (can2DiscoveryInProgress() ? 2:0) |
         (can2DiscoveryPhase==Can2DiscoveryPhase::RetryDelay ? 4:0) | (can2GwmPresent ? 8:0) |
         (can2IpcPresent ? 16:0) | (diagnosticLive ? 32:0));
-    set(p, CenturyState, static_cast<uint8_t>(battery.state));
     if (sample.engineRunning) p.flags |= EngineRunning;
     if (buses[0].lastRxMs && uint32_t(nowMs-buses[0].lastRxMs) <= live) p.flags |= Can1Traffic;
     if (buses[1].lastRxMs && uint32_t(nowMs-buses[1].lastRxMs) <= live) p.flags |= Can2Traffic;
-    if (fresh) p.flags |= CenturyConnected;
     if (metricFresh(liveData.cornerLampDashDimActive, nowMs, slow) && liveData.cornerLampDashDimActive.value == 1) p.flags |= Dimmed;
     EspNowTelemetry::send(p);
 }
@@ -1619,11 +1781,13 @@ bool saveTripA()
     stored.trip = tripComputer.tripB();
     const bool savedB = tripPreferences.putBytes("tripB", &stored, sizeof(stored)) == sizeof(stored);
     lastTripSaveMs = millis();
+    if(fuelCalibrationDirty && saveFuelCalibration(fuelCalibration.state())) fuelCalibrationDirty=false;
     return savedA && savedB;
 }
 
 void beginTripComputer(const uint32_t nowMs)
 {
+    loadFuelCalibration();lastFuelTickMs=nowMs;
     tripComputer.begin(nowMs);
     tripPreferencesReady = tripPreferences.begin("greatscan-trip", false);
     if (!tripPreferencesReady)
@@ -1650,7 +1814,11 @@ void beginTripComputer(const uint32_t nowMs)
 void tickTripComputer(const uint32_t nowMs)
 {
     const TripSample sample = currentTripSample(nowMs);
+    const double rawBefore=tripComputer.tripA().fuelUsedL;
     tripComputer.tick(nowMs, sample);
+    fuelCalibration.record(tripComputer.tripA().fuelUsedL-rawBefore,sample.engineRunning,sample.fuelRateValid,uint32_t(nowMs-lastFuelTickMs));
+    lastFuelTickMs=nowMs;
+    if(fuelCalibration.state().tracking && sample.engineRunning) fuelCalibrationDirty=true;
     const bool driveJustEnded = lastTripEngineRunning && !sample.engineRunning;
     const bool saveIntervalElapsed = sample.engineRunning &&
                                      static_cast<uint32_t>(nowMs - lastTripSaveMs) >= ProjectConfig::kTripSaveIntervalMs;
@@ -1663,6 +1831,7 @@ void tickTripComputer(const uint32_t nowMs)
 
 bool resetTripAFromDashboard()
 {
+    if (vehicleMode != VehicleProfile::Ranger) return false;
     tripComputer.resetTripA();
     const bool saved = saveTripA();
     Serial.println("[TRIP] Trip A reset from dashboard");
@@ -1671,7 +1840,7 @@ bool resetTripAFromDashboard()
 
 void appendTripJson(String& json, const char* prefix, const TripAccumulator& trip)
 {
-    const double averageEconomy = TripComputer::averageEconomyLPer100Km(trip);
+    const double averageEconomy = fuelCalibration.corrected(TripComputer::averageEconomyLPer100Km(trip));
     const double averageSpeed = TripComputer::averageSpeedKph(trip);
     const bool rangeReady = trip.distanceKm >= ProjectConfig::kRangeMinimumTripDistanceKm && averageEconomy > 0.0;
     const bool fuelLevelFresh = metricFresh(liveData.fuelLevelPct, millis(), ProjectConfig::kSlowMetricStaleMs);
@@ -1692,7 +1861,7 @@ void appendTripJson(String& json, const char* prefix, const TripAccumulator& tri
     appendNumberJson(json, key.c_str(), trip.movingMs / 1000.0, true, 0);
     key = prefix; key += "FuelUsed";
     json += ',';
-    appendNumberJson(json, key.c_str(), trip.fuelUsedL, true, 2);
+    appendNumberJson(json, key.c_str(), fuelCalibration.corrected(trip.fuelUsedL), true, 2);
     key = prefix; key += "AverageEconomy";
     json += ',';
     appendNumberJson(json, key.c_str(), averageEconomy, averageEconomy > 0.0, 1);
@@ -1736,7 +1905,7 @@ String statusJson()
     const TripSample tripSample = currentTripSample(nowMs);
     const double instantEconomy = tripSample.speedValid && tripSample.fuelRateValid &&
                                           tripSample.speedKph >= ProjectConfig::kInstantEconomyMinimumSpeedKph
-                                      ? tripSample.fuelRateLph * 100.0 / tripSample.speedKph
+                                      ? fuelCalibration.corrected(tripSample.fuelRateLph) * 100.0 / tripSample.speedKph
                                       : 0.0;
     const bool fuelRemainingValid = metricFresh(liveData.fuelLevelPct, nowMs, ProjectConfig::kSlowMetricStaleMs);
     const double fuelRemainingL = fuelRemainingValid
@@ -1760,22 +1929,6 @@ String statusJson()
     json += ",\"engineRunning\":" + String(tripSample.engineRunning ? "true" : "false");
     json += ",\"tripDriveActive\":" + String(tripComputer.currentDriveActive() ? "true" : "false");
     json += ",\"tankCapacity\":" + String(ProjectConfig::kTankCapacityL, 0);
-    const auto century = CenturyMonitor::snapshot();
-    json += ",\"centuryStatus\":\"";
-    json += CenturyMonitor::statusText(century, nowMs);
-    json += "\"";
-    json += ",\"centuryConnected\":" + String(century.connected ? "true" : "false");
-    json += ",\"centuryFrames\":" + String(century.frames);
-    json += ","; appendNumberJson(json, "centuryVoltage", century.voltage,
-        century.connected && Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 2);
-    json += ","; appendNumberJson(json, "centuryCurrent", century.currentA,
-        century.connected && Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 3);
-    json += ","; appendNumberJson(json, "centuryTemperature", century.temperatureC,
-        century.connected && century.temperatureValid &&
-        Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 0);
-    json += ","; appendNumberJson(json, "centurySoc", century.soc,
-        century.connected && century.socValid &&
-        Century::fresh(century.voltageValid, century.voltageMs, nowMs, ProjectConfig::kCenturyStaleMs), 0);
     json += ","; appendNumberJson(json, "instantEconomy", instantEconomy, instantEconomy > 0.0, 1);
     json += ","; appendNumberJson(json, "fuelRemaining", fuelRemainingL, fuelRemainingValid, 1);
     json += ","; appendMetricJson(json, "rpm", liveData.rpm, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
@@ -1788,7 +1941,7 @@ String statusJson()
     json += ","; appendMetricJson(json, "load", liveData.engineLoadPct, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "maf", liveData.mafGps, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
     json += ","; appendMetricJson(json, "act", liveData.airChargeTempC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
-    json += ","; appendMetricJson(json, "fuelRate", liveData.fuelRateLph, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
+    json += ","; appendNumberJson(json, "fuelRate", fuelCalibration.corrected(liveData.fuelRateLph.value), metricFresh(liveData.fuelRateLph,nowMs,ProjectConfig::kSlowMetricStaleMs), 2);
     json += ","; appendMetricJson(json, "rail", liveData.fuelRailPressureMpa, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
     json += ","; appendMetricJson(json, "desiredRail", liveData.desiredFuelPressureMpa, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
     json += ","; appendMetricJson(json, "dpf", liveData.dpfPct, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
@@ -1812,7 +1965,7 @@ String statusJson()
     json += ","; appendMetricJson(json, "pcmSpeed", liveData.pcmSpeedKph, nowMs, ProjectConfig::kSlowMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "pcmIntake", liveData.pcmIntakeAirC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "pcmAmbient", liveData.pcmAmbientC, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
-    json += ","; appendMetricJson(json, "pcmFuelRate", liveData.pcmFuelRateLph, nowMs, ProjectConfig::kSlowMetricStaleMs, 2);
+    json += ","; appendNumberJson(json, "pcmFuelRate", fuelCalibration.corrected(liveData.pcmFuelRateLph.value), metricFresh(liveData.pcmFuelRateLph,nowMs,ProjectConfig::kSlowMetricStaleMs), 2);
     json += ","; appendMetricJson(json, "tcmSpeedHigh", liveData.tcmHighResolutionSpeedKph, nowMs, ProjectConfig::kSlowMetricStaleMs, 1);
     json += ","; appendMetricJson(json, "commandedGear", liveData.tcmCommandedGear, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
     json += ","; appendMetricJson(json, "shiftInput", liveData.tcmShiftInputRaw, nowMs, ProjectConfig::kLiveMetricStaleMs, 0);
@@ -1875,7 +2028,8 @@ String dtcModuleMessage(const DtcModuleResult& result)
     switch (result.error)
     {
     case DtcModuleError::NegativeResponse:
-        return "Module rejected the read request (NRC 0x" + String(result.negativeResponseCode, HEX) + ")";
+        return String(ObdDtc::unsupported(result.negativeResponseCode) ? "Read unsupported: " : "Read rejected: ") +
+            ObdDtc::negativeResponseName(result.negativeResponseCode) + " (NRC 0x" + String(result.negativeResponseCode, HEX) + ")";
     case DtcModuleError::MalformedResponse:
         return "The DTC response was malformed";
     case DtcModuleError::TransmitFailed:
@@ -1884,6 +2038,12 @@ String dtcModuleMessage(const DtcModuleResult& result)
         return "Confirmed module access was not available";
     case DtcModuleError::ResponsePendingTimeout:
         return "The module response-pending limit was reached";
+    case DtcModuleError::TransportTimeout:
+        return "Incomplete ISO-TP response; consecutive frame timed out";
+    case DtcModuleError::Overflow:
+        return "Response exceeds the 256-byte transport limit; read incomplete";
+    case DtcModuleError::Cancelled:
+        return "Read cancelled; previous saved baseline retained";
     case DtcModuleError::None:
         break;
     }
@@ -2001,6 +2161,10 @@ String dtcScanJson(const StoredDtcBaseline* saved)
         json += ",\"completedMs\":" + String(result.completedMs);
         json += ",\"availabilityMask\":" + String(result.report.availabilityMask);
         json += ",\"requestStatusMask\":" + String(DtcProtocol::kConfirmedStatusMask);
+        json += ",\"negativeResponseCode\":" + String(result.negativeResponseCode);
+        json += ",\"negativeResponseName\":\"" + String(ObdDtc::negativeResponseName(result.negativeResponseCode)) + "\"";
+        json += ",\"readUnsupported\":" + String(result.error == DtcModuleError::NegativeResponse &&
+            ObdDtc::unsupported(result.negativeResponseCode) ? "true" : "false");
         json += ",\"rawResponse\":\"";
         for (size_t i = 0; i < result.report.rawLength; ++i)
         {
@@ -2088,10 +2252,62 @@ String savedDtcJson()
     return dtcScanJson(scan.get());
 }
 
+bool cancelDiagnosticScan();
+bool setVehicleMode(VehicleProfile::Mode mode);
 void handleDisplayControl(const DisplayControl::Request& request, DisplayControl::Response& out)
 {
     using namespace DisplayControl;
+    if(fuelAction(request.action)) {
+        const char* message="Fuel calibration status";
+        if(request.action==QueryFuel) out.accepted=1;
+        else if(vehicleMode!=VehicleProfile::Ranger) message="Fuel calibration requires Ranger mode";
+        else if(currentTripSample(millis()).engineRunning) message="Stop the engine before recording a full fill";
+        else {
+            auto proposed=fuelCalibration;
+            bool allowed=true;
+            if(request.action==BeginFuelFill) {proposed.beginFull();message="Full tank recorded / drive before next full fill";}
+            else if(request.action==ResetFuel) {proposed.reset();message="Fuel correction reset to 1.000x";}
+            else {
+                const auto result=proposed.apply(float(request.module|(unsigned(request.saved)<<8))/10);
+                allowed=result==FuelCalibration::Result::Applied;message=FuelCalibration::message(result);
+            }
+            if(allowed) {
+                if(saveFuelCalibration(proposed.state())) {fuelCalibration=proposed;fuelCalibrationDirty=false;out.accepted=1;}
+                else message="Could not save calibration / previous setting retained";
+            }
+        }
+        fuelSnapshot(fuelCalibration.state(),out);snprintf(out.message,sizeof(out.message),"%s",message);return;
+    }
+    if (request.action == StartVin) {
+        out.accepted=startVinRead();
+        snprintf(out.message,sizeof(out.message),"%s",out.accepted?"VIN read started / ignition ON":"Busy or CAN1 unavailable; retry after scan");return;
+    }
+    if (request.action == QueryVin) { DisplayControl::vinSnapshot(vinReader,out);return; }
+    if (request.action == SetVehicleMode) {
+        out.accepted=setVehicleMode(static_cast<VehicleProfile::Mode>(request.module));
+        out.current=static_cast<uint8_t>(vehicleMode);out.available=1;
+        snprintf(out.message,sizeof(out.message),"%s",out.accepted ? (vehicleMode==VehicleProfile::GenericObd ? "Generic OBD mode saved" : "Ranger mode saved") : "Mode unchanged; could not save selection");
+        return;
+    }
+    if (request.action == StartObdScan) {
+        out.accepted=startObdScan();
+        snprintf(out.message,sizeof(out.message),"%s",out.accepted ? "Read-only OBD scan started" : "Busy or CAN1 unavailable; retry after scan/export/cooldown");
+        return;
+    }
+    if (request.action == CancelScan) {
+        cancelDiagnosticScan(); out.accepted=1;
+        snprintf(out.message,sizeof(out.message),"Scans stopped; completed results and saved Ford baseline retained");
+        return;
+    }
+    if (request.action == QueryObd) {
+        DisplayControl::obdSnapshot(obdReader,DisplayControl::contextFrom(obdContext),request.module,out);
+        snprintf(out.message,sizeof(out.message),"%s; trace %u frames / %lu dropped",
+            dtcScanActive()?"Ford scan running":obdReader.active()?"OBD scan running":obdReader.cancelled()?"OBD scan cancelled":obdReader.hasScan()?"OBD scan complete":"No OBD scan yet",
+            static_cast<unsigned>(diagnosticTrace.size()),static_cast<unsigned long>(diagnosticTrace.dropped()));
+        return;
+    }
     if (request.action == ResetTrip || request.action == ResetTripB) {
+        if (vehicleMode != VehicleProfile::Ranger) {snprintf(out.message,sizeof(out.message),"Trip reset requires Ranger mode");return;}
         if (request.action == ResetTripB) { tripComputer.resetTripB(); out.accepted=saveTripA(); }
         else out.accepted=resetTripAFromDashboard();
         snprintf(out.message,sizeof(out.message),"%s",out.accepted ? (request.action==ResetTripB ? "Trip B reset" : "Trip A reset") : "Reset in RAM; saving failed");
@@ -2099,10 +2315,14 @@ void handleDisplayControl(const DisplayControl::Request& request, DisplayControl
     }
     if (request.action == StartScan) {
         out.accepted=startDtcScanFromDashboard();
-        snprintf(out.message,sizeof(out.message),"%s",out.accepted ? "Read-only scan started" : "A scan is already running");
+        snprintf(out.message,sizeof(out.message),"%s",out.accepted ? "Read-only scan started" : vehicleMode!=VehicleProfile::Ranger ? "Ford scan requires Ranger mode" : "Busy; retry after scan/export/cooldown");
         return;
     }
     out.accepted=1;
+    if (vehicleMode != VehicleProfile::Ranger && !request.saved) {
+        snprintf(out.message,sizeof(out.message),"Ford scans require Ranger mode. Use the OBD DTC page for other makes.");
+        return;
+    }
     std::unique_ptr<StoredDtcBaseline> saved;
     if (request.saved) {
         saved.reset(new (std::nothrow) StoredDtcBaseline{});
@@ -2134,6 +2354,260 @@ void handleDisplayControl(const DisplayControl::Request& request, DisplayControl
     out.rawLength=saved ? saved->modules[index].rawLength : dtcResults[index].report.rawLength;
     out.completedMs=saved ? saved->modules[index].completedMs : dtcResults[index].completedMs;
     memcpy(out.raw,saved ? saved->modules[index].raw : dtcResults[index].report.rawResponse,out.rawLength);
+}
+
+bool cancelDiagnosticScan()
+{
+    const uint32_t nowMs = millis();
+    const bool wasActive = dtcScanActive() || obdReader.active() || vinReader.active() || diagnosticExportActive;
+    diagnosticExportActive = false;
+    if (dtcScanActive()) {
+        for (size_t i = dtcScan.currentIndex; i < FordPx2Profile::ModuleCount; ++i) {
+            dtcResults[i].state = DtcModuleState::Error;
+            dtcResults[i].error = DtcModuleError::Cancelled;
+            dtcResults[i].completedMs = nowMs;
+        }
+        for (size_t i = 0; i < 2; ++i)
+            if (pending[i].kind == RequestKind::ReadDtc) clearPending(i == 0 ? CanBus::Can1 : CanBus::Can2);
+        // Keep the existing display wire values. completed remains the actual number read.
+        dtcScan.phase = DtcScanPhase::Complete;
+        dtcSavePending = false;
+        dtcSaveMessage = "Scan cancelled; previous saved baseline retained";
+    }
+    obdReader.cancel(nowMs);vinReader.cancel();
+    if (wasActive) {
+        diagnosticTrace.stop();
+        diagnosticCooldown = true;
+        diagnosticResumeMs = nowMs;
+    }
+    return wasActive;
+}
+
+bool setVehicleMode(VehicleProfile::Mode mode)
+{
+    if (!VehicleProfile::valid(mode)) return false;
+    if (mode==vehicleMode) return true;
+    Preferences storage;
+    if (!storage.begin("greatscan-mode",false)) return false;
+    const bool saved=storage.putUChar("mode",mode)==1 && storage.getUChar("mode",255)==mode;
+    storage.end(); if (!saved) return false;
+    cancelDiagnosticScan();
+    if (vehicleMode==VehicleProfile::Ranger) {
+        if(fuelCalibration.state().tracking) {fuelCalibration.invalidate();fuelCalibrationDirty=true;}
+        saveTripA();
+    }
+    vehicleMode=mode;
+    // Retire pending transport and queued frames before acknowledging the new mode.
+    clearPending(CanBus::Can1);clearPending(CanBus::Can2);
+    twai_stop();twai_driver_uninstall();buses[0].started=false;
+    parkCan2();
+    liveData={};obdReader.clear();vinReader.clear();obdContext={};
+    diagnosticTrace.start(millis());diagnosticTrace.stop();diagnosticTraceKind="mode-switch";
+    diagnosticCooldown=false;dtcSavePending=false;
+    for (auto& session:sessions) {session.active=false;session.lastAttemptMs=0;session.lastTesterPresentMs=0;}
+    for (auto& item:pollItems) item.lastRequestMs=0;
+    for (auto& scheduler:pollSchedulers) scheduler=PollScheduler{};
+    buses[0].lastTxMs=buses[0].lastRxMs=0;buses[1].lastTxMs=buses[1].lastRxMs=0;
+    tripComputer.begin(millis());lastTripEngineRunning=false;
+    Serial.printf("[CAN1] %s after mode change\n",startCan1()?"started":"FAILED");
+    if (mode==VehicleProfile::Ranger) {
+        bdycmWakePhase=BdycmWakePhase::Start;bdycmAccessReady=false;
+        Serial.printf("[CAN2] %s after mode change\n",startCan2()?"started":"FAILED");
+        beginCan2Discovery(millis());
+    }
+    Serial.printf("[VEHICLE] %s mode saved\n",VehicleProfile::name(mode));
+    return true;
+}
+
+String diagnosticHex(const uint8_t* bytes, size_t count)
+{
+    String value;
+    value.reserve(count * 3);
+    for (size_t i = 0; i < count; ++i) {
+        char hexByte[4];
+        snprintf(hexByte, sizeof(hexByte), "%02X", bytes[i]);
+        if (i) value += ' ';
+        value += hexByte;
+    }
+    return value;
+}
+
+String obdStatusJson()
+{
+    String json;
+    json.reserve(12000);
+    json = "{\"phase\":\"";
+    json += obdReader.active() ? "scanning" : obdReader.cancelled() ? "cancelled" : obdReader.hasScan() ? "complete" : "notScanned";
+    json += "\",\"startedMs\":" + String(obdReader.startedMs());
+    json += ",\"completedModes\":" + String(static_cast<unsigned>(obdReader.completedModes()));
+    json += ",\"currentMode\":" + String(obdReader.currentMode());
+    json += ",\"bus\":1,\"functionalRequestId\":\"0x7DF\",\"modules\":[";
+    for (size_t ecu = 0; ecu < ObdDtc::EcuCount; ++ecu) {
+        if (ecu) json += ',';
+        json += "{\"moduleName\":\"";
+        json += vehicleMode==VehicleProfile::GenericObd ? "OBD ECU" : ecu == 0 ? "PCM" : ecu == 1 ? "TCM" : "OBD responder";
+        json += "\",\"responseId\":\"0x" + String(0x7E8 + ecu, HEX) + "\",\"physicalRequestId\":\"0x" + String(0x7E0 + ecu, HEX) + "\",\"results\":[";
+        for (size_t mode = 0; mode < ObdDtc::ModeCount; ++mode) {
+            const auto& report = obdReader.report(ecu, mode);
+            if (mode) json += ',';
+            json += "{\"mode\":" + String(ObdDtc::Modes[mode]) + ",\"category\":\"" + ObdDtc::category(ObdDtc::Modes[mode]);
+            json += "\",\"state\":\"" + String(ObdDtc::stateName(report.state));
+            json += "\",\"negativeResponseCode\":" + String(report.nrc) + ",\"negativeResponseName\":\"" + ObdDtc::negativeResponseName(report.nrc);
+            json += "\",\"completedMs\":" + String(report.completedMs);
+            json += ",\"reportedCount\":" + String(report.reportedCount);
+            json += ",\"rawResponse\":\"" + diagnosticHex(report.raw, report.rawLength) + "\",\"codes\":[";
+            for (size_t i = 0; i < report.count; ++i) {
+                if (i) json += ',';
+                char code[6];
+                ObdDtc::formatCode(report.codes[i], code, sizeof(code));
+                json += "\"" + String(code) + "\"";
+            }
+            json += "]}";
+        }
+        json += "]}";
+    }
+    json += "],\"traceGeneration\":" + String(diagnosticTrace.generation());
+    json += ",\"traceDroppedFrames\":" + String(diagnosticTrace.dropped()) + "}";
+    return json;
+}
+
+String diagnosticTraceCsv()
+{
+    // A snapshot of the newest 512 diagnostic frames; response body is bounded.
+    String csv;
+    csv.reserve(diagnosticTrace.size() * 85 + 200);
+    csv = "# kind=" + String(diagnosticTraceKind) + ",generation=" + String(diagnosticTrace.generation()) + ",started_ms=" + String(diagnosticTrace.startedMs()) +
+        ",dropped_frames=" + String(diagnosticTrace.dropped()) + ",active=" + String(diagnosticTrace.active()) + "\n";
+    csv += "sequence,uptime_ms,bus,direction,can_id,dlc,data\n";
+    for (size_t i = 0; i < diagnosticTrace.size(); ++i) {
+        const auto& frame = diagnosticTrace.at(i);
+        const char* direction = frame.direction == DiagnosticTrace::Direction::Rx ? "RX" :
+            frame.direction == DiagnosticTrace::Direction::Tx ? "TX" : "TX_FAILED";
+        csv += String(frame.sequence) + ',' + String(frame.uptimeMs) + ',' + String(frame.bus) + ',' + direction +
+            ",0x" + String(frame.id, HEX) + ',' + String(frame.length) + ',' + diagnosticHex(frame.data, frame.length) + '\n';
+    }
+    return csv;
+}
+
+void tickDiagnosticConsole()
+{
+    static char command[48] = {};
+    static size_t used = 0;
+    static bool commandOverflow = false;
+    static uint8_t exportKind = 0;
+    static size_t exportIndex = 0;
+    static size_t exportRecordIndex = 0;
+    static uint32_t exportLastProgressMs = 0;
+    if (diagnosticExportActive && static_cast<uint32_t>(millis() - exportLastProgressMs) >= 10000U) {
+        diagnosticExportActive = false; // A disconnected monitor must not lock out display scans.
+        if (Serial.availableForWrite() >= 64) Serial.println("DTC_EXPORT_ABORTED,serial_timeout");
+    }
+    // Emit one independently identifiable line per loop; ordinary boot/CAN logs can coexist.
+    if (diagnosticExportActive && Serial.availableForWrite() >= 64) {
+        exportLastProgressMs = millis();
+        if (exportKind == 1 && exportIndex < diagnosticTrace.size()) {
+            const auto& f = diagnosticTrace.at(exportIndex++);
+            const char* direction = f.direction == DiagnosticTrace::Direction::Rx ? "RX" : f.direction == DiagnosticTrace::Direction::Tx ? "TX" : "TX_FAILED";
+            Serial.printf("DTC_FRAME,%lu,%lu,%u,%s,%03lX,%u,%s\n", static_cast<unsigned long>(f.sequence),
+                static_cast<unsigned long>(f.uptimeMs), f.bus, direction, static_cast<unsigned long>(f.id), f.length,
+                diagnosticHex(f.data, f.length).c_str());
+        } else if (exportKind == 2 && exportIndex < FordPx2Profile::ModuleCount + ObdDtc::EcuCount * ObdDtc::ModeCount) {
+            const size_t i = exportIndex;
+            if (i < FordPx2Profile::ModuleCount) {
+                const auto& module = FordPx2Profile::Modules[i];
+                const auto& result = dtcResults[i];
+                if (exportRecordIndex == 0) {
+                    Serial.printf("DTC_UDS,%s,CAN%u,%03lX,%s,%s,completed_ms=%lu,raw=%s\n", module.route.name,
+                        static_cast<unsigned>(module.route.bus) + 1, static_cast<unsigned long>(module.route.responseId),
+                        dtcModuleStateName(result.state), dtcModuleMessage(result).c_str(),
+                        static_cast<unsigned long>(result.completedMs),
+                        diagnosticHex(result.report.rawResponse, result.report.rawLength).c_str());
+                } else {
+                    char code[9], flags[300];
+                    const auto& record = result.report.records[exportRecordIndex - 1];
+                    formatDtcCode(record, code, sizeof(code));
+                    formatDtcStatus(record.status, result.report.availabilityMask, flags, sizeof(flags));
+                    Serial.printf("DTC_CODE,%s,%s,%s\n", module.route.name, code, flags);
+                }
+                if (++exportRecordIndex > result.report.storedCount) { ++exportIndex; exportRecordIndex = 0; }
+            } else {
+                ++exportIndex;
+                const size_t flat = i - FordPx2Profile::ModuleCount;
+                const auto& report = obdReader.report(flat / ObdDtc::ModeCount, flat % ObdDtc::ModeCount);
+                String codes;
+                for (size_t j = 0; j < report.count; ++j) {
+                    char code[6]; ObdDtc::formatCode(report.codes[j], code, sizeof(code));
+                    if (j) codes += ' ';
+                    codes += code;
+                }
+                Serial.printf("DTC_OBD,CAN1,%03X,%s,%s,nrc=%02X/%s,completed_ms=%lu,codes=%s,raw=%s\n",
+                    static_cast<unsigned>(0x7E8 + flat / ObdDtc::ModeCount),
+                    ObdDtc::category(ObdDtc::Modes[flat % ObdDtc::ModeCount]), ObdDtc::stateName(report.state),
+                    report.nrc, ObdDtc::negativeResponseName(report.nrc), static_cast<unsigned long>(report.completedMs), codes.c_str(), diagnosticHex(report.raw, report.rawLength).c_str());
+            }
+        } else {
+            diagnosticExportActive = false;
+            Serial.println("DTC_EXPORT_END");
+        }
+    }
+    for (unsigned budget = 0; budget < 32 && Serial.available(); ++budget) {
+        const char ch = static_cast<char>(Serial.read());
+        if (ch == '\r') continue;
+        if (ch != '\n') {
+            if (used + 1 < sizeof(command)) command[used++] = ch;
+            else commandOverflow = true;
+            continue;
+        }
+        command[used] = 0;
+        if (commandOverflow) Serial.println("[DTC] Command too long");
+        else if (strcmp(command, "vehicle generic") == 0 || strcmp(command, "vehicle ranger") == 0) {
+            const auto mode=strcmp(command,"vehicle generic")==0?VehicleProfile::GenericObd:VehicleProfile::Ranger;
+            Serial.println(setVehicleMode(mode)?"[VEHICLE] Selection saved":"[VEHICLE] Mode unchanged; saving failed");
+        }
+        else if (strcmp(command, "vehicle status") == 0) Serial.printf("[VEHICLE] %s; CAN1=%u CAN2=%u last_tx_ms=%lu\n",VehicleProfile::name(vehicleMode),buses[0].started,buses[1].started,static_cast<unsigned long>(buses[0].lastTxMs));
+        else if (strcmp(command, "fuel status") == 0) Serial.printf("[FUEL] correction=%.3fx tracking=%u raw_since_full=%.2f L incomplete=%u\n",fuelCalibration.state().factor,fuelCalibration.state().tracking,fuelCalibration.state().rawSinceFullL,fuelCalibration.state().incomplete);
+        else if (strcmp(command, "dtc ford") == 0) Serial.println(startDtcScanFromDashboard() ? "[DTC] Ford scan accepted" : "[DTC] Busy or not in Ranger mode");
+        else if (strcmp(command, "vin read") == 0) Serial.println(startVinRead()?"[VIN] Read accepted":"[VIN] Busy or CAN1 unavailable");
+        else if (strcmp(command, "vin status") == 0) Serial.printf("[VIN] %s %s source=%03lX\n",ObdVin::stateName(vinReader.state()),vinReader.vin(),static_cast<unsigned long>(vinReader.sourceId()));
+        else if (strcmp(command, "dtc obd") == 0) Serial.println(startObdScan() ? "[DTC] OBD scan accepted" : "[DTC] Busy or CAN1 unavailable");
+        else if (strcmp(command, "dtc cancel") == 0) Serial.println(cancelDiagnosticScan() ? "[DTC] Cancelled" : "[DTC] No scan running");
+        else if (strcmp(command, "dtc status") == 0) Serial.printf("[DTC] Ford=%s %u/14 OBD=%s %u/3 mode=%02X trace=%u dropped=%lu\n",
+            dtcScanPhaseName(), static_cast<unsigned>(dtcScan.completed), obdReader.active() ? "scanning" : obdReader.cancelled() ? "cancelled" : obdReader.hasScan() ? "complete" : "notScanned",
+            static_cast<unsigned>(obdReader.completedModes()), obdReader.currentMode(), static_cast<unsigned>(diagnosticTrace.size()), static_cast<unsigned long>(diagnosticTrace.dropped()));
+        else if (strcmp(command, "dtc log") == 0 || strcmp(command, "dtc results") == 0) {
+            if (dtcScanActive() || obdReader.active() || vinReader.active() || diagnosticExportActive) Serial.println("[DTC] Finish or cancel the scan/export first");
+            else {
+                exportKind = strcmp(command, "dtc log") == 0 ? 1 : 2;
+                exportIndex = 0;
+                exportRecordIndex = 0;
+                diagnosticExportActive = true;
+                exportLastProgressMs = millis();
+                Serial.printf("DTC_EXPORT_BEGIN,kind=%s,generation=%lu,started_ms=%lu,dropped_frames=%lu,ford_started_ms=%lu,obd_started_ms=%lu\n",
+                    diagnosticTraceKind, static_cast<unsigned long>(diagnosticTrace.generation()), static_cast<unsigned long>(diagnosticTrace.startedMs()),
+                    static_cast<unsigned long>(diagnosticTrace.dropped()), static_cast<unsigned long>(dtcContext.startedMs), static_cast<unsigned long>(obdReader.startedMs()));
+            }
+        } else if (used) Serial.println("[DTC] Commands: dtc ford | dtc obd | dtc status | dtc cancel | dtc results | dtc log | vehicle generic | vehicle ranger | vehicle status");
+        used = 0; commandOverflow = false;
+    }
+}
+
+void tickObdDiagnostics(uint32_t nowMs)
+{
+    const bool wasVinActive=vinReader.active();
+    vinReader.tick(nowMs,sendObdFrame,nullptr,false);
+    if(wasVinActive && !vinReader.active()) {
+        diagnosticTrace.stop();diagnosticCooldown=true;diagnosticResumeMs=nowMs;
+        Serial.printf("[VIN] %s %s\n",ObdVin::stateName(vinReader.state()),vinReader.vin());
+    }
+    const bool wasActive = obdReader.active();
+    obdReader.tick(nowMs, sendObdFrame, nullptr, false);
+    if (wasActive && !obdReader.active()) {
+        diagnosticTrace.stop();
+        diagnosticCooldown = true;
+        diagnosticResumeMs = nowMs;
+        Serial.println("[DTC OBD] Complete. Use dtc results and dtc log to export.");
+    }
+    if (diagnosticCooldown && static_cast<uint32_t>(nowMs - diagnosticResumeMs) >= 400U) diagnosticCooldown = false;
 }
 
 void saveDtcBaseline()
@@ -2194,21 +2668,33 @@ void setupGreatScan()
     delay(500);
     Serial.println();
     Serial.println("[BOOT] GreatScan 3.5 V2");
+    loadVehicleMode();
+    Serial.printf("[VEHICLE] Startup mode: %s\n",VehicleProfile::name(vehicleMode));
+    if (vehicleMode==VehicleProfile::Ranger) {
     Serial.println("[BOOT] Fixed routing: PCM/TCM=CAN1, confirmed 11-module map=CAN2");
     Serial.println("[BOOT] CAN2 discovery: proven functional 7DF C104 -> 0202 gateway handshake");
     Serial.println("[BOOT] Physical GWM/IPC sessions start only after functional discovery");
     Serial.println("[BOOT] BdyCM 726->72E remains on CAN1 after proven C104 wake/session 01");
     Serial.println("[BOOT] Confirmed PID/DID gauges only; raw test DIDs removed");
+    Serial.printf("[BOOT] Boost: priority MAP poll %lu ms; display telemetry %lu ms\n",
+                  static_cast<unsigned long>(ProjectConfig::kBoostPollMs),
+                  static_cast<unsigned long>(Telemetry::IntervalMs));
     Serial.println("[BOOT] Trip computer: This Drive + persistent Trip A, 80 L tank");
     Serial.println("[BOOT] Read-only DTC scan: fixed PX2 profile, UDS 19 02 8F; clearing is not present");
+    } else Serial.println("[BOOT] Generic OBD: CAN1 11-bit/500 kbit/s; idle until a requested fault read");
+    Serial.println("[BOOT] USB commands: dtc ford | dtc obd | dtc status | dtc cancel | dtc results | dtc log");
+    Serial.println("[BOOT] Vehicle mode: vehicle generic | vehicle ranger | vehicle status");
 
     beginTripComputer(millis());
 
     Serial.printf("[CAN1] %s at 500 kbit/s\n", startCan1() ? "started" : "FAILED");
-    Serial.printf("[CAN2] %s at 500 kbit/s\n", startCan2() ? "started" : "FAILED");
-    beginCan2Discovery(millis());
+    if (vehicleMode==VehicleProfile::Ranger) {
+        Serial.printf("[CAN2] %s at 500 kbit/s\n", startCan2() ? "started" : "FAILED");
+        beginCan2Discovery(millis());
+    } else parkCan2();
 
-    if (ProjectConfig::kEnablePhoneDashboard && dashboard.begin(statusJson, resetTripAFromDashboard, dtcStatusJson, startDtcScanFromDashboard, savedDtcJson))
+    if (ProjectConfig::kEnablePhoneDashboard && dashboard.begin(statusJson, resetTripAFromDashboard, dtcStatusJson, startDtcScanFromDashboard, savedDtcJson,
+        obdStatusJson, startObdScan, cancelDiagnosticScan, diagnosticTraceCsv))
     {
         Serial.printf("[WEB] SSID %s\n", ProjectConfig::kApSsid);
         Serial.println("[WEB] Open http://192.168.8.1/");
@@ -2227,16 +2713,18 @@ void loopGreatScan()
 
     const uint32_t nowMs = millis();
     expireRequests(nowMs);
+    tickObdDiagnostics(nowMs);
     tickBdycmWake(nowMs);
     tickCan2Discovery(nowMs);
-    tickDtcScan(nowMs);
+    if (vehicleMode==VehicleProfile::Ranger) tickDtcScan(nowMs);
     scheduleBus(CanBus::Can1, nowMs);
     scheduleBus(CanBus::Can2, nowMs);
-    tickTripComputer(nowMs);
+    if (vehicleMode==VehicleProfile::Ranger) tickTripComputer(nowMs);
     if (dtcSavePending) saveDtcBaseline();
     if (ProjectConfig::kEnablePhoneDashboard) dashboard.tick();
     EspNowTelemetry::tickControl(handleDisplayControl);
     sendDisplayTelemetry(nowMs);
+    tickDiagnosticConsole();
 
     delay(2);
 }

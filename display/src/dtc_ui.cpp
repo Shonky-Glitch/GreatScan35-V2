@@ -88,7 +88,7 @@ void tick(TFT_eSPI& t,const Telemetry::Packet& packet,bool live,bool force) {
   int y=100-offset;
   y=wrap(t,String(route.route.name)+" / "+route.fullName,y,Cyan);
   y=wrap(t,String(states[m.state])+(m.truncated?" / TRUNCATED":""),y+4,Amber);
-  if(m.error) {const char* errors[]={"","Negative response","Malformed response","Transmit failed","Access timeout","Response-pending timeout"};y=wrap(t,String(errors[m.error])+" / NRC 0x"+String(m.nrc,HEX),y,Amber);}
+  if(m.error) {const char* errors[]={"","Negative response","Malformed response","Transmit failed","Access timeout","Response-pending timeout","Transport timeout","Response too large","Cancelled"};y=wrap(t,String(m.error<9?errors[m.error]:"Unknown read error")+" / NRC 0x"+String(m.nrc,HEX),y,Amber);}
   if(mode==0) {
    DtcReport report;const auto parsed=parseDtcReport(view.raw,view.rawLength,report);
    if(parsed==DtcParseResult::Complete) {

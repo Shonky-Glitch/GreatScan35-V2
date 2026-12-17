@@ -17,6 +17,9 @@ namespace ProjectConfig
 constexpr const char* kDeviceName = "GreatScan 3.5 V2";
 // Phone pages remain available in source; this build dedicates Wi-Fi to display telemetry.
 constexpr bool kEnablePhoneDashboard = false;
+// The Century battery is no longer installed. Avoid BLE connection searches
+// competing with the ESP-NOW display link when the battery is absent.
+constexpr bool kEnableCenturyMonitor = false;
 
 constexpr int kCan1RxPin = 6;
 constexpr int kCan1TxPin = 7;
@@ -34,6 +37,7 @@ constexpr uint32_t kResponsePendingTimeoutMs = 5000;
 constexpr uint32_t kResponsePendingMaxMs = 10000;
 constexpr uint32_t kIsoTpTimeoutMs = 350;
 constexpr uint32_t kMinimumTxGapMs = 20;
+constexpr uint32_t kBoostPollMs = 100;
 constexpr uint32_t kSessionRetryMs = 2000;
 constexpr uint32_t kTesterPresentMs = 1500;
 constexpr uint32_t kCan2DiscoveryRetryMs = 5000;
